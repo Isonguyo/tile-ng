@@ -872,7 +872,7 @@ function PostAd() {
         <div className="mb-5 flex min-w-0 flex-col gap-4 sm:mb-6 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <h1 className="break-words text-2xl font-bold sm:text-3xl">Post on Tile</h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground sm:text-base>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground sm:text-base">
               {mode === "home"
                 ? "Pick the right path for your business and publish with confidence."
                 : "A plan-aware posting flow built for trust, conversion and premium growth."}

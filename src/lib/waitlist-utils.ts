@@ -111,6 +111,7 @@ export type WaitlistReward = {
 
 export type WaitlistStatus = {
   status?: string;
+  message?: string;
   waitlist_id?: string;
   full_name?: string;
   email?: string;
@@ -370,6 +371,7 @@ const waitlistRewardSchema: z.ZodType<WaitlistReward> = z.object({
 
 export const waitlistStatusSchema: z.ZodType<WaitlistStatus> = z.object({
   status: optionalString,
+  message: optionalString,
   waitlist_id: optionalString,
   full_name: optionalString,
   email: optionalString,

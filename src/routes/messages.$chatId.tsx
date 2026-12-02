@@ -7,7 +7,7 @@ import { SiteHeader } from "@/components/site-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadingSpinner } from "@/components/loading-spinner";
-import { ArrowLeft, Send, Check, CheckCheck, ImageIcon, Sparkles, Pin } from "lucide-react";
+import { ArrowLeft, Send, Check, CheckCheck, ImageIcon, Sparkles, Pin, Loader2 } from "lucide-react";
 import { getSignedUrl } from "@/lib/storage";
 import { toast } from "sonner";
 import { showError } from "@/lib/user-feedback";
@@ -33,6 +33,7 @@ type Msg = {
   content: string;
   created_at: string;
   read_at: string | null;
+  status?: "sending" | "sent";
 };
 type ChatMeta = {
   id: string;
@@ -186,13 +187,36 @@ function ChatPage() {
     if (!user) return;
     const body = text.trim();
     if (!body) return;
-    setSending(true);
-    const { error } = await supabase
-      .from("messages")
-      .insert({ chat_id: chatId, sender_id: user.id, content: body });
-    setSending(false);
-    if (error) return showError(error, "Your message couldn't be sent. Please try again.");
+    const optimisticId = `optimistic-${crypto.randomUUID()}`;
+    const optimisticMessage: Msg = {
+      id: optimisticId,
+      chat_id: chatId,
+      sender_id: user.id,
+      content: body,
+      created_at: new Date().toISOString(),
+      read_at: null,
+      status: "sending",
+    };
+    setMessages((prev) => [...prev, optimisticMessage]);
     setText("");
+    setSending(true);
+    const { data, error } = await supabase
+      .from("messages")
+      .insert({ chat_id: chatId, sender_id: user.id, content: body })
+      .select("*")
+      .single();
+    setSending(false);
+    if (error || !data) {
+      setMessages((prev) => prev.filter((message) => message.id !== optimisticId));
+      setText(body);
+      if (error) showError(error, "Your message couldn't be sent. Please try again.");
+      return;
+    }
+    const sentMessage = data as Msg;
+    setMessages((prev) => [
+      ...prev.filter((message) => message.id !== optimisticId && message.id !== sentMessage.id),
+      sentMessage,
+    ]);
   };
 
   if (loading || loadingMsgs)
@@ -239,10 +263,15 @@ function ChatPage() {
                       })}
                     </span>
                     {mine &&
-                      (m.read_at ? (
-                        <CheckCheck className="h-3 w-3" />
+                      (m.status === "sending" ? (
+                        <span className="inline-flex items-center gap-1" role="status">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <span>Sending…</span>
+                        </span>
+                      ) : m.read_at ? (
+                        <CheckCheck className="h-3 w-3 text-accent" aria-label="Read" />
                       ) : (
-                        <Check className="h-3 w-3" />
+                        <Check className="h-3 w-3" aria-label="Sent" />
                       ))}
                   </div>
                 </div>
