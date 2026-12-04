@@ -2194,6 +2194,7 @@ function ListingRow({
   const daysLeft = expiresAt ? Math.ceil((expiresAt.getTime() - Date.now()) / 86400000) : null;
   const [stats, setStats] = useState<{
     views: number;
+    clicks: number;
     saves: number;
     chats: number;
     impressions: number;
@@ -2223,10 +2224,7 @@ function ListingRow({
         p_listing_id: l.id,
       })
       .then(({ data, error }) => {
-        if (error) {
-          console.error(error);
-          return;
-        }
+        if (error) return;
 
         if (!cancel && data?.length) {
           setStats(data[0]);
@@ -2473,8 +2471,8 @@ function ListingRow({
                 Listing Performance
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                {stats.views} unique view{stats.views === 1 ? "" : "s"}  |  {stats.chats} chat
-                {stats.chats === 1 ? "" : "s"}
+                {stats.views} view{stats.views === 1 ? "" : "s"}  |  {stats.clicks} click
+                {stats.clicks === 1 ? "" : "s"}  |  {stats.chats} chat{stats.chats === 1 ? "" : "s"}
               </p>
             </div>
 
@@ -2482,13 +2480,21 @@ function ListingRow({
           </summary>
 
           <div className="border-t border-white/[0.07] p-3">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               <div className="rounded-xl border border-white/[0.07] bg-[#0c2017] p-3">
                 <div className="flex items-center gap-2 text-slate-500">
                   <MousePointerClick className="h-4 w-4" />
                   <span className="text-xs">Impressions</span>
                 </div>
                 <p className="mt-1 text-lg font-bold text-slate-100">{stats.impressions}</p>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.07] bg-[#0c2017] p-3">
+                <div className="flex items-center gap-2 text-slate-500">
+                  <MousePointerClick className="h-4 w-4" />
+                  <span className="text-xs">Card Clicks</span>
+                </div>
+                <p className="mt-1 text-lg font-bold text-slate-100">{stats.clicks}</p>
               </div>
 
               <div className="rounded-xl border border-white/[0.07] bg-[#0c2017] p-3">
@@ -2527,7 +2533,7 @@ function ListingRow({
                 </p>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  {stats.views} unique view{stats.views === 1 ? "" : "s"} from {stats.impressions}{" "}
+                  {stats.views} view{stats.views === 1 ? "" : "s"} from {stats.impressions}{" "}
                   impression{stats.impressions === 1 ? "" : "s"}
                 </p>
               </div>
@@ -2542,7 +2548,7 @@ function ListingRow({
                 </p>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  {stats.saves + stats.chats} actions from {stats.views} unique view
+                  {stats.saves + stats.chats} actions from {stats.views} view
                   {stats.views === 1 ? "" : "s"}
                 </p>
               </div>

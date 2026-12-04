@@ -15,6 +15,7 @@ import {
   X,
   Clock,
   Zap,
+  Share2,
 } from "lucide-react";
 
 import { SiteHeader } from "@/components/site-header";
@@ -26,6 +27,8 @@ import { SignedImage } from "@/components/signed-image";
 import { supabase } from "@/integrations/supabase/client";
 import { friendlyErrorMessage } from "@/lib/user-feedback";
 import { rpcUntyped } from "@/lib/waitlist-rpc";
+import { useAuth } from "@/lib/auth-context";
+import { trackArtisanEvent, useAnalyticsConsent } from "@/lib/analytics-tracking";
 
 type ArtisanProfile = {
   id: string;
@@ -131,6 +134,8 @@ function sanitizePhone(v?: string | null): string | null {
 
 function ArtisanDetailPage() {
   const artisan = Route.useLoaderData() as unknown as ArtisanProfile;
+  const { user: analyticsUser, loading: authLoading } = useAuth();
+  const analyticsConsent = useAnalyticsConsent();
 
   const [preview, setPreview] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<{ id: string } | null>(null);
@@ -165,6 +170,32 @@ function ArtisanDetailPage() {
   }, []);
 
   const isOwner = currentUser?.id === artisan.id;
+
+  useEffect(() => {
+    if (authLoading || !analyticsConsent || analyticsUser?.id === artisan.id) return;
+    void trackArtisanEvent(artisan.id, "profile_view");
+  }, [analyticsConsent, analyticsUser?.id, artisan.id, authLoading]);
+
+  const trackContact = (event: "whatsapp" | "call") => {
+    void trackArtisanEvent(artisan.id, "contact_click");
+    void trackArtisanEvent(artisan.id, event);
+  };
+
+  const shareProfile = async () => {
+    void trackArtisanEvent(artisan.id, "share");
+    const url = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: artisan.full_name ?? "Artisan on Tile", url });
+      } else {
+        await navigator.clipboard.writeText(url);
+      }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        // Sharing should not interrupt viewing or contacting an artisan.
+      }
+    }
+  };
 
   const { data: profile } = useQuery({
     queryKey: ["my-profile", currentUser?.id],
@@ -360,13 +391,21 @@ function ArtisanDetailPage() {
 
               {/* Action Buttons */}
               <div className="flex w-full flex-col gap-3 pb-2 sm:w-auto sm:flex-row">
+                <Button
+                  size="lg"
+                  variant="outline"
+                  onClick={() => void shareProfile()}
+                  className="rounded-full px-6 text-base"
+                >
+                  <Share2 className="mr-2.5 h-5 w-5" /> Share Profile
+                </Button>
                 {telPhone && (
                   <Button
                     size="lg"
                     asChild
                     className="rounded-full bg-emerald-600 px-8 text-base shadow-lg shadow-emerald-600/20 hover:bg-emerald-700"
                   >
-                    <a href={`tel:${telPhone}`}>
+                    <a href={`tel:${telPhone}`} onClick={() => trackContact("call")}>
                       <Phone className="mr-2.5 h-5 w-5" />
                       Call Now
                     </a>
@@ -379,7 +418,7 @@ function ArtisanDetailPage() {
                     asChild
                     className="rounded-full border-border/50 px-8 text-base shadow-sm hover:bg-emerald-50 hover:text-emerald-700"
                   >
-                    <a href={`https://wa.me/${waPhone}`} target="_blank" rel="noreferrer">
+                    <a href={`https://wa.me/${waPhone}`} target="_blank" rel="noreferrer" onClick={() => trackContact("whatsapp")}>
                       <MessageCircle className="mr-2.5 h-5 w-5" />
                       WhatsApp
                     </a>
@@ -511,7 +550,7 @@ function ArtisanDetailPage() {
                       variant="secondary"
                       className="w-full justify-start rounded-xl border-0 bg-white/10 text-white hover:bg-white/20"
                     >
-                      <a href={`tel:${telPhone}`}>
+                      <a href={`tel:${telPhone}`} onClick={() => trackContact("call")}>
                         <Phone className="mr-3 h-5 w-5" />
                         {telPhone}
                       </a>
@@ -523,7 +562,7 @@ function ArtisanDetailPage() {
                       size="lg"
                       className="w-full justify-start rounded-xl bg-emerald-500 text-white shadow-lg shadow-emerald-500/20 hover:bg-emerald-400"
                     >
-                      <a href={`https://wa.me/${waPhone}`} target="_blank" rel="noreferrer">
+                      <a href={`https://wa.me/${waPhone}`} target="_blank" rel="noreferrer" onClick={() => trackContact("whatsapp")}>
                         <MessageCircle className="mr-3 h-5 w-5" />
                         Chat on WhatsApp
                       </a>

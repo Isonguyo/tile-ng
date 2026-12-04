@@ -2,16 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-
-const KEY = "tile_cookie_consent_v1";
-type Consent = { necessary: true; preferences: boolean; analytics: boolean; decidedAt: string };
-
-export function getCookieConsent(): Consent | null {
-  try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; }
-}
-export function openCookieSettings() {
-  window.dispatchEvent(new Event("tile:cookie-settings"));
-}
+import { COOKIE_CONSENT_KEY, getCookieConsent } from "@/lib/cookie-consent";
 
 export function CookieBanner() {
   const [open, setOpen] = useState(false);
@@ -34,7 +25,8 @@ export function CookieBanner() {
   }, []);
 
   const save = (p: boolean, a: boolean) => {
-    localStorage.setItem(KEY, JSON.stringify({ necessary: true, preferences: p, analytics: a, decidedAt: new Date().toISOString() }));
+    localStorage.setItem(COOKIE_CONSENT_KEY, JSON.stringify({ necessary: true, preferences: p, analytics: a, decidedAt: new Date().toISOString() }));
+    window.dispatchEvent(new Event("tile:cookie-consent-updated"));
     setOpen(false);
     setCustom(false);
   };

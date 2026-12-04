@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TierBadge } from "@/components/tier-badge";
-import { type ListingCardData } from "@/components/listing-card";
+import { ListingImpressionTracker, type ListingCardData } from "@/components/listing-card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatNaira } from "@/lib/categories";
 import { QRCodeSVG } from "qrcode.react";
@@ -45,7 +45,9 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  MousePointerClick,
 } from "lucide-react";
+import { trackListingEvent, trackShopEvent, useAnalyticsConsent } from "@/lib/analytics-tracking";
 
 export const Route = createFileRoute("/shop/$slug")({
   head: () => ({
@@ -64,7 +66,8 @@ type ShopListing = ListingCardData & { views_count?: number | null; clicks_count
 
 function ShopPage() {
   const { slug } = Route.useParams();
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, loading: authLoading } = useAuth();
+  const analyticsConsent = useAnalyticsConsent();
   const qc = useQueryClient();
   const nav = useNavigate();
 
@@ -117,6 +120,11 @@ function ShopPage() {
       return data ?? null;
     },
   });
+
+  useEffect(() => {
+    if (authLoading || !analyticsConsent || !shop?.id || user?.id === shop.id) return;
+    void trackShopEvent(shop.id, "visit");
+  }, [analyticsConsent, authLoading, shop?.id, user?.id]);
 
   const { data: vendorBadges } = useQuery({
     queryKey: ["vendor-badges", shop?.id],
@@ -250,6 +258,7 @@ function ShopPage() {
   const pinnedListings = listings.filter((l) => l.shop_pinned_at);
   const promotedListings = listings.filter((l) => l.is_promoted);
   const totalViews = listings.reduce((s, l) => s + (l.views_count ?? 0), 0);
+  const totalClicks = listings.reduce((s, l) => s + (l.clicks_count ?? 0), 0);
   const totalWishlisted = Object.values(favoritesCounts as Record<string, number>).reduce(
     (s, n) => s + n,
     0,
@@ -381,7 +390,7 @@ function ShopPage() {
       return matchesSearch && matchesCategory && matchesPrice;
     });
     return applySort(base);
-  }, [goods, searchQuery, selectedCategory, priceRange, sortBy]);
+  }, [goods, searchQuery, selectedCategory, priceRange, applySort]);
 
   useEffect(() => {
     setShopListingsPage(1);
@@ -414,6 +423,7 @@ function ShopPage() {
   const url = typeof window !== "undefined" ? window.location.href : "";
 
   const share = async () => {
+    void trackShopEvent(shop.id, "share");
     try {
       if (navigator.share) {
         await navigator.share({ title: shop.business_name ?? shop.full_name ?? "Shop", url });
@@ -637,13 +647,10 @@ function ShopPage() {
               {user ? (
                 <>
                   {contact?.phone && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="flex-1 md:flex-none bg-accent/5 text-accent border-accent/20 hover:bg-accent/10"
-                    >
-                      <Phone className="h-4 w-4 mr-1" />
-                      {contact.phone}
+                    <Button asChild variant="outline" size="sm" className="flex-1 md:flex-none bg-accent/5 text-accent border-accent/20 hover:bg-accent/10">
+                      <a href={`tel:${contact.phone}`} onClick={() => void trackShopEvent(shop.id, "phone")}>
+                        <Phone className="h-4 w-4 mr-1" /> {contact.phone}
+                      </a>
                     </Button>
                   )}
                   {contact?.whatsapp && (
@@ -652,6 +659,7 @@ function ShopPage() {
                         href={`https://wa.me/${contact.whatsapp.replace(/\D/g, "")}`}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={() => void trackShopEvent(shop.id, "whatsapp")}
                       >
                         <MessageCircle className="h-4 w-4 mr-1 text-green-500" />
                         WhatsApp
@@ -676,7 +684,7 @@ function ShopPage() {
         {/* LEFT COLUMN */}
         <div className="space-y-6 lg:col-span-1">
           {/* REAL ANALYTICS */}
-          <Card className="p-4 shadow-sm grid grid-cols-2 gap-3">
+          <Card className="p-4 shadow-sm grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="bg-muted/40 p-3 rounded-xl border flex items-center gap-3">
               <div className="p-2 bg-primary/10 rounded-lg text-primary">
                 <Package className="h-5 w-5" />
@@ -703,6 +711,17 @@ function ShopPage() {
                 <p className="text-xs text-muted-foreground font-medium">Total Views</p>
                 <p className="text-lg font-bold">
                   {totalViews >= 1000 ? `${(totalViews / 1000).toFixed(1)}k` : totalViews}
+                </p>
+              </div>
+            </div>
+            <div className="bg-muted/40 p-3 rounded-xl border flex items-center gap-3">
+              <div className="p-2 bg-primary/10 rounded-lg text-primary">
+                <MousePointerClick className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground font-medium">Product Clicks</p>
+                <p className="text-lg font-bold">
+                  {totalClicks >= 1000 ? `${(totalClicks / 1000).toFixed(1)}k` : totalClicks}
                 </p>
               </div>
             </div>
@@ -848,25 +867,30 @@ function ShopPage() {
               </h2>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 {pinnedListings.slice(0, 3).map((l) => (
-                  <Link
-                    key={l.id}
-                    to="/listing/$id"
-                    params={{ id: l.id }}
-                    className="relative group rounded-xl border bg-background overflow-hidden hover:shadow-md transition"
-                  >
-                    <div className="aspect-square bg-muted">
-                      {l.images?.[0] && (
-                        <SignedImage path={l.images[0]} alt={l.title} className="w-full h-full object-cover group-hover:scale-105 transition" />
-                      )}
-                    </div>
-                    <div className="p-3">
-                      <p className="text-sm font-semibold line-clamp-1">{l.title}</p>
-                      <p className="text-sm font-extrabold">{formatNaira(l.price ?? 0)}</p>
-                    </div>
-                    <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-extrabold uppercase px-2 py-0.5 rounded shadow">
-                      Pinned
-                    </span>
-                  </Link>
+                  <ListingImpressionTracker key={l.id} listingId={l.id} enabled={!isOwn}>
+                    <Link
+                      to="/listing/$id"
+                      params={{ id: l.id }}
+                      onClick={() => {
+                        void trackListingEvent(l.id, "click");
+                        void trackShopEvent(shop.id, "product_click");
+                      }}
+                      className="relative group block h-full rounded-xl border bg-background overflow-hidden hover:shadow-md transition"
+                    >
+                      <div className="aspect-square bg-muted">
+                        {l.images?.[0] && (
+                          <SignedImage path={l.images[0]} alt={l.title} className="w-full h-full object-cover group-hover:scale-105 transition" />
+                        )}
+                      </div>
+                      <div className="p-3">
+                        <p className="text-sm font-semibold line-clamp-1">{l.title}</p>
+                        <p className="text-sm font-extrabold">{formatNaira(l.price ?? 0)}</p>
+                      </div>
+                      <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-extrabold uppercase px-2 py-0.5 rounded shadow">
+                        Pinned
+                      </span>
+                    </Link>
+                  </ListingImpressionTracker>
                 ))}
               </div>
             </div>
@@ -936,10 +960,15 @@ function ShopPage() {
                       const lowStock = views > 20 && views < 60;
                         return (
                           <div key={`product-${l.id}`} className="min-w-0">
+                        <ListingImpressionTracker listingId={l.id} enabled={!isOwn}>
                         <Link
                           to="/listing/$id"
                           params={{ id: l.id }}
-                          className="group relative rounded-xl border border-border bg-background overflow-hidden transition-all duration-200 hover:shadow-md flex flex-col justify-between"
+                          onClick={() => {
+                            void trackListingEvent(l.id, "click");
+                            void trackShopEvent(shop.id, "product_click");
+                          }}
+                          className="group relative block rounded-xl border border-border bg-background overflow-hidden transition-all duration-200 hover:shadow-md"
                         >
                           <div>
                             <div className="aspect-square bg-muted relative overflow-hidden">
@@ -982,12 +1011,9 @@ function ShopPage() {
                                 <span className="flex items-center gap-0.5">
                                   <Eye className="h-3 w-3" /> {views} views
                                 </span>
-                                {(l.clicks_count ?? 0) > 0 && (
-                                  <>
-                                    <span>-</span>
-                                    <span>{l.clicks_count} clicks</span>
-                                  </>
-                                )}
+                                <span className="flex items-center gap-0.5">
+                                  <MousePointerClick className="h-3 w-3" /> {l.clicks_count ?? 0} clicks
+                                </span>
                               </div>
                             </div>
                           </div>
@@ -1003,6 +1029,7 @@ function ShopPage() {
                             )}
                           </div>
                         </Link>
+                        </ListingImpressionTracker>
                         {isOwn && l.status === "approved" && (!l.expires_at || new Date(l.expires_at).getTime() > Date.now()) && (
                           <Button
                             type="button"
@@ -1195,6 +1222,7 @@ function ShopPage() {
                 href={`https://wa.me/${contact.whatsapp.replace(/\D/g, "")}`}
                 target="_blank"
                 rel="noreferrer"
+                onClick={() => void trackShopEvent(shop.id, "whatsapp")}
               >
                 <MessageCircle className="h-4 w-4 mr-1" />
                 Chat
@@ -1202,7 +1230,7 @@ function ShopPage() {
             </Button>
           ) : user && contact?.phone ? (
             <Button asChild size="sm" className="flex-1">
-              <a href={`tel:${contact.phone}`}>
+              <a href={`tel:${contact.phone}`} onClick={() => void trackShopEvent(shop.id, "phone")}>
                 <Phone className="h-4 w-4 mr-1" />
                 Call
               </a>

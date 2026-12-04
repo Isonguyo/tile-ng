@@ -4,7 +4,7 @@ import { Copy, ExternalLink, Facebook, Link2, MessageCircle, Share2, Store } fro
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { rpcUntyped } from "@/lib/waitlist-rpc";
+import { trackListingEvent, trackShopEvent } from "@/lib/analytics-tracking";
 
 type ShareListing = {
   id: string;
@@ -44,9 +44,7 @@ export function SocialSharingTools({
 
   const trackListingShare = (listingId: string, eventTypes: Array<"share" | "whatsapp">) => {
     void Promise.allSettled(
-      eventTypes.map((eventType) =>
-        rpcUntyped("track_listing_event", { p_listing_id: listingId, p_event_type: eventType }),
-      ),
+      eventTypes.map((eventType) => trackListingEvent(listingId, eventType)),
     ).finally(() => void qc.invalidateQueries({ queryKey: ["vendor-analytics", userId] }));
   };
 
@@ -98,6 +96,7 @@ export function SocialSharingTools({
         await copyLink(shopUrl);
         toast.success("Shop link copied");
       }
+      void trackShopEvent(userId, "share");
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       toast.error("Couldn't share your shop right now.");
@@ -108,6 +107,7 @@ export function SocialSharingTools({
     if (!shopUrl) return;
     try {
       await copyLink(shopUrl);
+      void trackShopEvent(userId, "share");
       toast.success("Shop link copied");
     } catch {
       toast.error("Couldn't copy your shop link. Please try again.");

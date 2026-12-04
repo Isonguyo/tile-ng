@@ -30,14 +30,20 @@ type MetricKey =
   | "totalClicks"
   | "totalSaves"
   | "ctr"
+  | "contactActions"
   | "activeTopAds"
   | "views"
   | "impressions"
+  | "clicks"
   | "saves"
   | "chats"
   | "whatsappClicks"
   | "phoneClicks"
-  | "shares";
+  | "shares"
+  | "shopVisits"
+  | "shopProductClicks"
+  | "artisanProfileViews"
+  | "artisanContactActions";
 
 type AnalyticsPayload = {
   metrics: Partial<Record<MetricKey, string | number>>;
@@ -70,14 +76,20 @@ const ALIASES: Record<MetricKey, string[]> = {
   totalClicks: ["total_clicks", "all_time_clicks"],
   totalSaves: ["total_saves", "total_favorites", "all_time_saves", "favorites"],
   ctr: ["ctr", "click_through_rate"],
+  contactActions: ["contact_actions", "cta_actions"],
   activeTopAds: ["active_top_ads", "top_ads_active"],
   views: ["views", "view_count"],
   impressions: ["impressions", "impression_count"],
+  clicks: ["clicks", "card_clicks", "click_count"],
   saves: ["saves", "save_count", "favorites"],
   chats: ["chats", "chat_count", "inquiries"],
   whatsappClicks: ["whatsapp_clicks", "whatsapp_click_count", "whatsapp"],
   phoneClicks: ["phone_clicks", "phone_click_count", "phone"],
   shares: ["shares", "share_count", "share"],
+  shopVisits: ["visits", "shop_visits"],
+  shopProductClicks: ["product_clicks", "shop_product_clicks"],
+  artisanProfileViews: ["profile_views", "artisan_profile_views"],
+  artisanContactActions: ["contact_actions", "artisan_contact_actions"],
 };
 
 function asRow(value: unknown): Row | null {
@@ -105,22 +117,23 @@ function normalizeAnalytics(value: unknown): AnalyticsPayload {
     asRow(root.recent) ??
     asRow(root.events) ??
     {};
+  const shopRecent = asRow(root.shop_events_last_period) ?? {};
+  const artisanRecent = asRow(root.artisan_events_last_period) ?? {};
   const metrics: AnalyticsPayload["metrics"] = {};
 
-  for (const key of [
-    "liveListings",
-    "totalViews",
-    "totalClicks",
-    "totalSaves",
-    "ctr",
-    "activeTopAds",
-  ] as const) {
+  for (const key of ["liveListings", "totalSaves", "activeTopAds"] as const) {
     const found = firstMetric([summary, root], ALIASES[key]);
-    if (found !== undefined) metrics[key] = found;
+    metrics[key] = found ?? 0;
   }
+  metrics.totalViews = firstMetric([recent, root], ["views", "total_views", "view_count"]) ?? 0;
+  metrics.totalClicks = firstMetric([recent, root], ["clicks", "card_clicks", "total_clicks"]) ?? 0;
+  metrics.impressions = firstMetric([recent, root], ALIASES.impressions) ?? 0;
+  metrics.ctr = firstMetric([recent, root], ALIASES.ctr) ?? 0;
+
   for (const key of [
     "views",
     "impressions",
+    "clicks",
     "saves",
     "chats",
     "whatsappClicks",
@@ -128,8 +141,20 @@ function normalizeAnalytics(value: unknown): AnalyticsPayload {
     "shares",
   ] as const) {
     const found = firstMetric([recent, root], ALIASES[key]);
-    if (found !== undefined) metrics[key] = found;
+    metrics[key] = found ?? 0;
   }
+  metrics.shopVisits = firstMetric([shopRecent], ALIASES.shopVisits) ?? 0;
+  metrics.shopProductClicks = firstMetric([shopRecent], ALIASES.shopProductClicks) ?? 0;
+  metrics.artisanProfileViews = firstMetric([artisanRecent], ALIASES.artisanProfileViews) ?? 0;
+  metrics.artisanContactActions = firstMetric([artisanRecent], ALIASES.artisanContactActions) ?? 0;
+  const number = (key: MetricKey) => numericValue(metrics[key] ?? 0) ?? 0;
+  metrics.contactActions =
+    number("chats") +
+    number("whatsappClicks") +
+    number("phoneClicks") +
+    (numericValue(firstMetric([shopRecent], ALIASES.whatsappClicks) ?? 0) ?? 0) +
+    (numericValue(firstMetric([shopRecent], ALIASES.phoneClicks) ?? 0) ?? 0) +
+    number("artisanContactActions");
 
   const candidateListings =
     root.top_performing_listings ?? root.top_listings ?? root.listings ?? [];
@@ -263,20 +288,22 @@ function numericValue(value: string | number | null): number | null {
 const SUMMARY: Array<{ key: MetricKey; label: string; icon: typeof Store }> = [
   { key: "liveListings", label: "Live Listings", icon: Store },
   { key: "totalViews", label: "Total Views", icon: Eye },
-  { key: "totalClicks", label: "Total Clicks", icon: MousePointerClick },
-  { key: "totalSaves", label: "Total Saves", icon: Heart },
+  { key: "totalClicks", label: "Card Clicks", icon: MousePointerClick },
+  { key: "impressions", label: "Impressions", icon: Eye },
   { key: "ctr", label: "CTR", icon: BarChart3 },
-  { key: "activeTopAds", label: "Active Top Ads", icon: Video },
+  { key: "contactActions", label: "Contact Actions", icon: MessageCircle },
 ];
 
 const RECENT: Array<{ key: MetricKey; label: string; icon: typeof Store }> = [
-  { key: "views", label: "Views", icon: Eye },
-  { key: "impressions", label: "Impressions", icon: MousePointerClick },
   { key: "saves", label: "Saves", icon: Heart },
   { key: "chats", label: "Chats", icon: MessageCircle },
   { key: "whatsappClicks", label: "WhatsApp clicks", icon: MessageCircle },
   { key: "phoneClicks", label: "Phone clicks", icon: Phone },
   { key: "shares", label: "Shares", icon: Share2 },
+  { key: "shopVisits", label: "Shop visits", icon: Store },
+  { key: "shopProductClicks", label: "Shop product clicks", icon: MousePointerClick },
+  { key: "artisanProfileViews", label: "Artisan profile views", icon: Eye },
+  { key: "artisanContactActions", label: "Artisan contact actions", icon: Phone },
 ];
 
 export function VendorAnalyticsCard({
@@ -424,7 +451,7 @@ export function VendorAnalyticsCard({
                 Last {query.data.periodDays ?? periodDays} days
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-4">
               {RECENT.map(({ key, label, icon: Icon }) => (
                 <div
                   key={key}

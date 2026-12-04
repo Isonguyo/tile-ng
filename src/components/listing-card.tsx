@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router";
-import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -11,9 +10,10 @@ import {
   CheckCircle2,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { SignedImage } from "@/components/signed-image";
 import { formatNaira } from "@/lib/categories";
+import { queueListingImpression, trackListingEvent, useAnalyticsConsent } from "@/lib/analytics-tracking";
 
 export type ListingCardData = {
   id: string;
@@ -33,11 +33,37 @@ export type ListingCardData = {
 };
 
 export function ListingCard({ l }: { l: ListingCardData }) {
+  return (
+    <ListingImpressionTracker listingId={l.id}>
+      <Link
+        to="/listing/$id"
+        params={{ id: l.id }}
+        onClick={() => void trackListingEvent(l.id, "click")}
+        className="block h-full group"
+      >
+        <Card className="h-full overflow-hidden rounded-2xl bg-[#081810] border border-[#163321] hover:border-[#22C55E]/50 hover:shadow-[0_8px_30px_rgba(34,197,94,0.12)] transition-all duration-300 p-0">
+          <ListingCardContent l={l} />
+        </Card>
+      </Link>
+    </ListingImpressionTracker>
+  );
+}
+
+export function ListingImpressionTracker({
+  listingId,
+  enabled = true,
+  children,
+}: {
+  listingId: string;
+  enabled?: boolean;
+  children: ReactNode;
+}) {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const analyticsConsent = useAnalyticsConsent();
 
   useEffect(() => {
     const card = cardRef.current;
-    if (!card) return;
+    if (!card || !enabled || !analyticsConsent) return;
 
     let tracked = false;
     let visibilityTimer: ReturnType<typeof setTimeout> | null = null;
@@ -52,23 +78,11 @@ export function ListingCard({ l }: { l: ListingCardData }) {
         if (isVisibleEnough) {
           if (visibilityTimer) return;
 
-          visibilityTimer = setTimeout(async () => {
+          visibilityTimer = setTimeout(() => {
             if (tracked) return;
             tracked = true;
-
-            const { error } = await supabase.rpc("track_listing_event", {
-              p_listing_id: l.id,
-              p_event_type: "impression",
-            });
-
-            if (error) {
-              console.error("Impression tracking error:", error);
-              tracked = false;
-            } else {
-              console.log("Impression tracked:", l.id);
-              observer.disconnect();
-            }
-
+            observer.disconnect();
+            queueListingImpression(listingId);
             visibilityTimer = null;
           }, 1000);
         } else if (visibilityTimer) {
@@ -85,14 +99,18 @@ export function ListingCard({ l }: { l: ListingCardData }) {
       if (visibilityTimer) clearTimeout(visibilityTimer);
       observer.disconnect();
     };
-  }, [l.id]);
+  }, [analyticsConsent, enabled, listingId]);
 
   return (
-    <Link to="/listing/$id" params={{ id: l.id }} className="block group">
-      <Card
-        ref={cardRef}
-        className="overflow-hidden rounded-2xl bg-[#081810] border border-[#163321] hover:border-[#22C55E]/50 hover:shadow-[0_8px_30px_rgba(34,197,94,0.12)] transition-all duration-300 p-0"
-      >
+    <div ref={cardRef} className="h-full">
+      {children}
+    </div>
+  );
+}
+
+function ListingCardContent({ l }: { l: ListingCardData }) {
+  return (
+    <>
         {/* Image Container */}
         <div className="relative aspect-[4/3] bg-[#05100B] overflow-hidden">
           {l.images[0] ? (
@@ -169,7 +187,6 @@ export function ListingCard({ l }: { l: ListingCardData }) {
             </span>
           </div>
         </div>
-      </Card>
-    </Link>
+    </>
   );
 }

@@ -5,7 +5,7 @@ import { SiteHeader } from "@/components/site-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Phone, MessageCircle, Heart, ChevronLeft, ChevronRight, Star } from "lucide-react";
+import { MapPin, Phone, MessageCircle, Heart, ChevronLeft, ChevronRight, Star, Share2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getSignedUrls } from "@/lib/storage";
 import { formatNaira } from "@/lib/categories";
@@ -15,6 +15,7 @@ import { showError } from "@/lib/user-feedback";
 import { Store, ShieldCheck } from "lucide-react";
 import { rpcUntyped } from "@/lib/waitlist-rpc";
 import { fromUntyped } from "@/lib/db-untyped";
+import { trackListingEvent, useAnalyticsConsent } from "@/lib/analytics-tracking";
 
 export const Route = createFileRoute("/listing/$id")({
   component: ListingDetail,
@@ -58,6 +59,7 @@ type ListingDetailEntry = ListingRow & {
 function ListingDetail() {
   const { id } = Route.useParams();
   const { user, loading: authLoading } = useAuth();
+  const analyticsConsent = useAnalyticsConsent();
   const [imgIdx, setImgIdx] = useState(0);
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const [showPhone, setShowPhone] = useState(false);
@@ -120,23 +122,9 @@ function ListingDetail() {
   });
 
   useEffect(() => {
-    if (!listing?.id) return;
-
-    const trackView = async () => {
-      const { error } = await supabase.rpc("track_listing_event", {
-        p_listing_id: listing.id,
-        p_event_type: "view",
-      });
-
-      if (error) {
-        console.error("View tracking error:", error);
-      } else {
-        console.log("View tracked successfully");
-      }
-    };
-
-    trackView();
-  }, [listing?.id]);
+    if (!listing?.id || !analyticsConsent) return;
+    void trackListingEvent(listing.id, "view");
+  }, [analyticsConsent, listing?.id]);
 
   useEffect(() => {
     if (!user || !listing) return;
@@ -163,10 +151,7 @@ function ListingDetail() {
       });
 
       if (!error) {
-        await supabase.rpc("track_listing_event", {
-          p_listing_id: listing.id,
-          p_event_type: "save",
-        });
+        void trackListingEvent(listing.id, "save");
       }
 
       setFavored(true);
@@ -199,6 +184,22 @@ function ListingDetail() {
     typeof listing.price === "string" || typeof listing.price === "number"
       ? Number(listing.price)
       : null;
+  const whatsappPhone = listing.phone?.replace(/\D/g, "").replace(/^0/, "234") ?? "";
+  const shareListing = async () => {
+    void trackListingEvent(listing.id, "share");
+    const url = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: listing.title, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        toast.success("Listing link copied");
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      toast.error("We couldn't share this listing. Please try again.");
+    }
+  };
 
   return (
     <div className="min-h-screen bg-background">
@@ -330,20 +331,33 @@ function ListingDetail() {
               </div>
             </div>
             <Button
-              onClick={() => {
-                setShowPhone(true);
-
-                if (listing.id) {
-                  supabase.rpc("track_listing_event", {
-                    p_listing_id: listing.id,
-                    p_event_type: "phone",
-                  });
-                }
-              }}
+              onClick={() => setShowPhone(true)}
               className="min-h-11 w-full whitespace-normal break-all bg-accent text-accent-foreground hover:bg-accent/90"
             >
               <Phone className="mr-2 h-4 w-4 shrink-0" />
               {showPhone ? listing.phone || "Phone unavailable" : "Reveal phone number"}
+            </Button>
+            {showPhone && listing.phone && (
+              <Button asChild variant="outline" className="w-full">
+                <a href={`tel:${listing.phone}`} onClick={() => void trackListingEvent(listing.id, "phone")}>
+                  <Phone className="mr-2 h-4 w-4" /> Call Seller
+                </a>
+              </Button>
+            )}
+            {showPhone && whatsappPhone && (
+              <Button asChild variant="outline" className="w-full">
+                <a
+                  href={`https://wa.me/${whatsappPhone}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => void trackListingEvent(listing.id, "whatsapp")}
+                >
+                  <MessageCircle className="mr-2 h-4 w-4" /> WhatsApp Seller
+                </a>
+              </Button>
+            )}
+            <Button variant="outline" className="w-full" onClick={() => void shareListing()}>
+              <Share2 className="mr-2 h-4 w-4" /> Share Listing
             </Button>
             {listing.profile?.shop_slug && (
               <Button asChild variant="outline" className="w-full">
@@ -428,14 +442,7 @@ function ChatWithVendorButton({ listingId, sellerId }: { listingId: string; sell
     }
 
     // Record chat analytics
-    const { error: trackError } = await supabase.rpc("track_listing_event", {
-      p_listing_id: listingId,
-      p_event_type: "chat",
-    });
-
-    if (trackError) {
-      console.error("Chat tracking failed:", trackError);
-    }
+    void trackListingEvent(listingId, "chat");
 
     setBusy(false);
 

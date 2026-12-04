@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { LEGAL_CONFIG, LEGAL_LINKS } from "@/lib/legal-config";
-import { openCookieSettings } from "@/components/cookie-banner";
+import { openCookieSettings } from "@/lib/cookie-consent";
 
 export function LegalFooter() {
   return (

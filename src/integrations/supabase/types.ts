@@ -14,6 +14,7 @@ export type Database = {
           created_at: string | null;
           event_type: string;
           id: string;
+          session_id: string | null;
           user_id: string | null;
         };
         Insert: {
@@ -21,6 +22,7 @@ export type Database = {
           created_at?: string | null;
           event_type: string;
           id?: string;
+          session_id?: string | null;
           user_id?: string | null;
         };
         Update: {
@@ -28,6 +30,7 @@ export type Database = {
           created_at?: string | null;
           event_type?: string;
           id?: string;
+          session_id?: string | null;
           user_id?: string | null;
         };
         Relationships: [
@@ -391,6 +394,7 @@ export type Database = {
           event_type: string;
           id: string;
           listing_id: string;
+          session_id: string | null;
           user_id: string | null;
         };
         Insert: {
@@ -398,6 +402,7 @@ export type Database = {
           event_type: string;
           id?: string;
           listing_id: string;
+          session_id?: string | null;
           user_id?: string | null;
         };
         Update: {
@@ -405,6 +410,7 @@ export type Database = {
           event_type?: string;
           id?: string;
           listing_id?: string;
+          session_id?: string | null;
           user_id?: string | null;
         };
         Relationships: [
@@ -413,6 +419,41 @@ export type Database = {
             columns: ["listing_id"];
             isOneToOne: false;
             referencedRelation: "listings";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      shop_events: {
+        Row: {
+          created_at: string;
+          event_type: string;
+          id: string;
+          session_id: string | null;
+          shop_id: string;
+          user_id: string | null;
+        };
+        Insert: {
+          created_at?: string;
+          event_type: string;
+          id?: string;
+          session_id?: string | null;
+          shop_id: string;
+          user_id?: string | null;
+        };
+        Update: {
+          created_at?: string;
+          event_type?: string;
+          id?: string;
+          session_id?: string | null;
+          shop_id?: string;
+          user_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "shop_events_shop_id_fkey";
+            columns: ["shop_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
             referencedColumns: ["id"];
           },
         ];
@@ -1884,6 +1925,7 @@ export type Database = {
         Args: { p_listing_id: string };
         Returns: {
           chats: number;
+          clicks: number;
           impressions: number;
           phone_clicks: number;
           saves: number;
@@ -1996,12 +2038,16 @@ export type Database = {
         Returns: number;
       };
       track_artisan_event: {
-        Args: { p_artisan_id: string; p_event_type: string };
+        Args: { p_artisan_id: string; p_event_type: string; p_session_id?: string | null };
+        Returns: undefined;
+      };
+      track_shop_event: {
+        Args: { p_event_type: string; p_shop_id: string; p_session_id?: string | null };
         Returns: undefined;
       };
       track_listing_click: { Args: { _id: string }; Returns: undefined };
       track_listing_event: {
-        Args: { p_event_type: string; p_listing_id: string };
+        Args: { p_event_type: string; p_listing_id: string; p_session_id?: string | null };
         Returns: undefined;
       };
       track_listing_view: { Args: { _id: string }; Returns: undefined };
