@@ -68,6 +68,86 @@ CREATE INDEX IF NOT EXISTS shop_events_session_recent_idx
   ON public.shop_events (shop_id, event_type, session_id, created_at DESC)
   WHERE session_id IS NOT NULL;
 
+-- The deployed moderation guard requires the caller to own a listing for any
+-- UPDATE. Permit only analytics-counter-only changes while this transaction-
+-- local flag is set by the trusted analytics counter trigger or backfill.
+-- All other updates continue through the existing moderation checks.
+DO $migration$
+BEGIN
+  IF to_regprocedure('private.prevent_listing_moderation_escalation()') IS NOT NULL THEN
+    EXECUTE $definition$
+      CREATE OR REPLACE FUNCTION private.prevent_listing_moderation_escalation()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public
+      AS $function$
+      DECLARE
+        _pin_rpc boolean := COALESCE(current_setting('tile.shop_pin_rpc', true), '') = 'on';
+        _content_changed boolean;
+      BEGIN
+        IF COALESCE(current_setting('tile.analytics_counter_update', true), '') = 'on'
+           AND (NEW.views_count IS DISTINCT FROM OLD.views_count
+                OR NEW.clicks_count IS DISTINCT FROM OLD.clicks_count)
+           AND (to_jsonb(NEW) - 'views_count' - 'clicks_count')
+                 IS NOT DISTINCT FROM
+               (to_jsonb(OLD) - 'views_count' - 'clicks_count') THEN
+          RETURN NEW;
+        END IF;
+
+        IF public.has_role(auth.uid(), 'admin') THEN
+          RETURN NEW;
+        END IF;
+
+        IF auth.uid() IS NULL OR auth.uid() <> OLD.user_id THEN
+          RAISE EXCEPTION 'Not authorized to modify this listing';
+        END IF;
+
+        IF NEW.user_id IS DISTINCT FROM OLD.user_id THEN
+          RAISE EXCEPTION 'Listing ownership cannot be changed';
+        END IF;
+
+        IF NEW.status IS DISTINCT FROM OLD.status
+           OR NEW.is_promoted IS DISTINCT FROM OLD.is_promoted
+           OR NEW.rejection_reason IS DISTINCT FROM OLD.rejection_reason
+           OR NEW.is_prelaunch IS DISTINCT FROM OLD.is_prelaunch
+           OR NEW.promotion_type IS DISTINCT FROM OLD.promotion_type
+           OR NEW.promotion_started_at IS DISTINCT FROM OLD.promotion_started_at
+           OR NEW.promotion_expires_at IS DISTINCT FROM OLD.promotion_expires_at THEN
+          RAISE EXCEPTION 'Listing approval and promotion fields can only be changed by Tile';
+        END IF;
+
+        IF NEW.shop_pinned_at IS DISTINCT FROM OLD.shop_pinned_at AND NOT _pin_rpc THEN
+          RAISE EXCEPTION 'Use the shop pin control to pin or unpin this product';
+        END IF;
+
+        _content_changed :=
+             NEW.type IS DISTINCT FROM OLD.type
+          OR NEW.category IS DISTINCT FROM OLD.category
+          OR NEW.title IS DISTINCT FROM OLD.title
+          OR NEW.description IS DISTINCT FROM OLD.description
+          OR NEW.price IS DISTINCT FROM OLD.price
+          OR NEW.condition IS DISTINCT FROM OLD.condition
+          OR NEW.brand IS DISTINCT FROM OLD.brand
+          OR NEW.location IS DISTINCT FROM OLD.location
+          OR NEW.phone IS DISTINCT FROM OLD.phone
+          OR NEW.images IS DISTINCT FROM OLD.images;
+
+        IF _content_changed THEN
+          NEW.status := 'pending';
+          NEW.is_prelaunch := true;
+          NEW.rejection_reason := NULL;
+          NEW.shop_pinned_at := NULL;
+        END IF;
+
+        RETURN NEW;
+      END;
+      $function$;
+    $definition$;
+  END IF;
+END;
+$migration$;
+
 -- Remove identifiable owner activity left by earlier tracking and make the
 -- denormalized listing counters agree with the event log before new events use
 -- the counter trigger below.
@@ -79,26 +159,31 @@ WHERE l.id = e.listing_id
 DELETE FROM public.artisan_events e
 WHERE e.user_id = e.artisan_id;
 
-WITH event_counts AS (
-  SELECT
-    e.listing_id,
-    count(*) FILTER (WHERE e.event_type = 'view')::integer AS views,
-    count(*) FILTER (WHERE e.event_type = 'click')::integer AS clicks
-  FROM public.listing_events e
-  GROUP BY e.listing_id
-)
-UPDATE public.listings l
-SET views_count = COALESCE(c.views, 0),
-    clicks_count = COALESCE(c.clicks, 0)
-FROM event_counts c
-WHERE c.listing_id = l.id;
+DO $migration$
+DECLARE
+  _previous_counter_flag text := current_setting('tile.analytics_counter_update', true);
+BEGIN
+  PERFORM set_config('tile.analytics_counter_update', 'on', true);
 
-UPDATE public.listings l
-SET views_count = 0,
-    clicks_count = 0
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.listing_events e WHERE e.listing_id = l.id
-);
+  WITH event_counts AS (
+    SELECT
+      l0.id AS listing_id,
+      count(e.id) FILTER (WHERE e.event_type = 'view')::integer AS views,
+      count(e.id) FILTER (WHERE e.event_type = 'click')::integer AS clicks
+    FROM public.listings l0
+    LEFT JOIN public.listing_events e ON e.listing_id = l0.id
+    GROUP BY l0.id
+  )
+  UPDATE public.listings l
+  SET views_count = c.views,
+      clicks_count = c.clicks
+  FROM event_counts c
+  WHERE c.listing_id = l.id
+    AND (l.views_count IS DISTINCT FROM c.views OR l.clicks_count IS DISTINCT FROM c.clicks);
+
+  PERFORM set_config('tile.analytics_counter_update', COALESCE(_previous_counter_flag, ''), true);
+END;
+$migration$;
 
 ALTER TABLE public.shop_events ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Shop owners can view shop analytics" ON public.shop_events;
@@ -122,7 +207,15 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $function$
+DECLARE
+  _previous_counter_flag text := current_setting('tile.analytics_counter_update', true);
 BEGIN
+  IF NEW.event_type NOT IN ('view', 'click') THEN
+    RETURN NEW;
+  END IF;
+
+  PERFORM set_config('tile.analytics_counter_update', 'on', true);
+
   IF NEW.event_type = 'view' THEN
     UPDATE public.listings
        SET views_count = COALESCE(views_count, 0) + 1
@@ -132,6 +225,8 @@ BEGIN
        SET clicks_count = COALESCE(clicks_count, 0) + 1
      WHERE id = NEW.listing_id;
   END IF;
+
+  PERFORM set_config('tile.analytics_counter_update', COALESCE(_previous_counter_flag, ''), true);
   RETURN NEW;
 END;
 $function$;
