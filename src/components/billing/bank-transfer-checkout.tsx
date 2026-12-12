@@ -2,10 +2,11 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Copy, Loader2, Upload } from "lucide-react";
+import { Clock3, Copy, Loader2, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { rpcUntyped } from "@/lib/waitlist-rpc";
 import { fromUntyped } from "@/lib/db-untyped";
+import { hasBankTransactionReference } from "@/lib/subscription-payments";
 import { useAuth } from "@/lib/auth-context";
 import { formatNaira } from "@/lib/categories";
 import { showError } from "@/lib/user-feedback";
@@ -21,6 +22,9 @@ export type PaymentRequest = {
   payment_code?: string | null;
   status: string;
   admin_note?: string | null;
+  bank_transaction_reference?: string | null;
+  sender_name?: string | null;
+  sender_account?: string | null;
   expires_at?: string | null;
   order_expires_at?: string | null;
   created_at?: string | null;
@@ -106,6 +110,8 @@ export function BankTransferPanel({ selectedTier, onDone }: { selectedTier: "lit
   const [creating, setCreating] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [reference, setReference] = useState("");
+  const [senderName, setSenderName] = useState("");
+  const [senderAccount, setSenderAccount] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const list = requests.data ?? [];
@@ -126,6 +132,7 @@ export function BankTransferPanel({ selectedTier, onDone }: { selectedTier: "lit
 
   const submitProof = async () => {
     if (!awaiting || !user) return;
+    if (!hasBankTransactionReference(reference)) return toast.error("Enter the bank transaction ID or reference.");
     if (!file) return toast.error("Upload a screenshot of your transfer confirmation.");
     if (!ALLOWED.includes(file.type)) return toast.error("Only PNG, JPG or WebP images are accepted.");
     if (file.size > MAX_BYTES) return toast.error("The screenshot must be 5 MB or smaller.");
@@ -140,13 +147,17 @@ export function BankTransferPanel({ selectedTier, onDone }: { selectedTier: "lit
     const { error } = await rpcUntyped("submit_subscription_payment_proof", {
       _request_id: awaiting.id,
       _proof_path: path,
-      _bank_transaction_reference: reference.trim() || null,
+      _bank_transaction_reference: reference.trim(),
+      _sender_name: senderName.trim() || null,
+      _sender_account: senderAccount.trim() || null,
     });
     setSubmitting(false);
     if (error) return showError(error, "We couldn't submit your payment proof. Please try again.");
     toast.success("Proof submitted. Awaiting admin review.");
     setFile(null);
     setReference("");
+    setSenderName("");
+    setSenderAccount("");
     await refresh();
     onDone();
   };
@@ -193,11 +204,19 @@ export function BankTransferPanel({ selectedTier, onDone }: { selectedTier: "lit
           <p className="text-xs text-slate-400">
             {s!.instructions ?? s!.transfer_instructions ?? "Transfer the exact amount and put the payment code in the transfer narration/description."}
           </p>
+          <div className="flex gap-2 rounded-xl border border-sky-300/20 bg-sky-300/[0.05] p-3 text-xs text-sky-100" role="note">
+            <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" />
+            <p>After you submit your proof and transaction ID, Tile administration will review it within 24 hours. Your plan activates only after the funds are verified.</p>
+          </div>
           <div className="space-y-2">
             <Label htmlFor="proof">Transfer confirmation screenshot (PNG, JPG or WebP, max 5 MB)</Label>
             <Input id="proof" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-            <Label htmlFor="bankref">Bank transaction reference (optional)</Label>
-            <Input id="bankref" value={reference} maxLength={100} onChange={(e) => setReference(e.target.value)} />
+            <Label htmlFor="bankref">Bank transaction ID or reference (required)</Label>
+            <Input id="bankref" value={reference} maxLength={100} required onChange={(e) => setReference(e.target.value)} />
+            <Label htmlFor="sender-name">Sender name (optional)</Label>
+            <Input id="sender-name" value={senderName} maxLength={120} onChange={(e) => setSenderName(e.target.value)} />
+            <Label htmlFor="sender-account">Sender account number (optional)</Label>
+            <Input id="sender-account" value={senderAccount} maxLength={64} inputMode="numeric" onChange={(e) => setSenderAccount(e.target.value)} />
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={submitProof} disabled={submitting} className="bg-[#35d879] text-[#04120a] hover:bg-[#52e98f]">
@@ -208,9 +227,12 @@ export function BankTransferPanel({ selectedTier, onDone }: { selectedTier: "lit
           </div>
         </div>
       ) : active ? (
-        <p className="rounded-xl border border-amber-300/20 bg-amber-300/[0.06] p-3 text-sm text-amber-200">
-          Awaiting admin review — payment code <b>{active.payment_code}</b>. Your plan activates once an admin confirms the money has arrived. Plan changes are paused until then.
-        </p>
+        <div className="space-y-2 rounded-xl border border-amber-300/20 bg-amber-300/[0.06] p-3 text-sm text-amber-100" role="status">
+          <p className="font-semibold">Payment under review</p>
+          <p>Your {active.tier.toUpperCase()} plan payment is awaiting confirmation. Tile administration will review it within 24 hours; your plan activates after the funds are verified. Plan changes are paused until then.</p>
+          {active.bank_transaction_reference && <p className="text-xs text-amber-100/80">Transaction ID: <b>{active.bank_transaction_reference}</b></p>}
+          {active.submitted_at && <p className="text-xs text-amber-100/70">Submitted {new Date(active.submitted_at).toLocaleString()} · payment code {active.payment_code}</p>}
+        </div>
       ) : selectedTier ? (
         <div className="space-y-2">
           <p className="text-xs text-slate-400">You selected <b className="uppercase">{selectedTier}</b>. Create an order to get the bank details and your unique payment code.</p>

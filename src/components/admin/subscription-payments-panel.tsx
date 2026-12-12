@@ -98,7 +98,7 @@ export function SubscriptionPaymentsPanel() {
     <div className="space-y-4">
       <Card className="flex gap-3 border-amber-500/30 bg-amber-500/5 p-4 text-sm">
         <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />
-        <p>Verify the actual credit in the receiving bank account before approving. A screenshot alone is not proof of settlement.</p>
+        <p>Review submitted payments within 24 hours. Verify the actual credit in the receiving bank account before approving; a screenshot alone is not proof of settlement.</p>
       </Card>
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
@@ -125,8 +125,13 @@ export function SubscriptionPaymentsPanel() {
                     <b className="uppercase">{str(r, "tier", "requested_tier")}</b> · {formatNaira(Number(str(r, "amount_ngn", "amount") || 0))} · code <b>{str(r, "payment_code")}</b>
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Bank ref: {str(r, "bank_transaction_reference") || "—"} · Submitted: {str(r, "submitted_at", "created_at") ? new Date(str(r, "submitted_at", "created_at")).toLocaleString() : "—"}
+                    Transaction ID: {str(r, "bank_transaction_reference") || "—"} · Submitted: {str(r, "submitted_at", "created_at") ? new Date(str(r, "submitted_at", "created_at")).toLocaleString() : "—"}
                   </p>
+                  {(str(r, "sender_name") || str(r, "sender_account")) && (
+                    <p className="text-xs text-muted-foreground">
+                      Sender: {str(r, "sender_name") || "Not provided"} · Account: {str(r, "sender_account") || "Not provided"}
+                    </p>
+                  )}
                   {str(r, "admin_note") && <p className="text-xs text-muted-foreground">Admin note: {str(r, "admin_note")}</p>}
                 </div>
                 <span className="rounded-full border border-border px-2 py-1 text-xs">{STATUS_LABEL[r.status] ?? r.status}</span>

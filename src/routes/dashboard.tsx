@@ -268,7 +268,6 @@ function Dashboard() {
     ...(entitlements?.ai_sales_assistant === true
       ? [{ label: "AI Sales Assistant", href: "#ai-sales-assistant" }]
       : []),
-    ...(!isMerchantStaff ? [{ label: "Billing", href: "#billing" }] : []),
   ];
 
   if (!loading && !user) {
@@ -407,6 +406,31 @@ function Dashboard() {
                 value="buyer"
                 className="mt-5 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300 motion-reduce:animate-none sm:mt-6"
               >
+                <section id="account-settings" className="space-y-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-300">Account settings</p>
+                    <h2 className="mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">One Tile plan for both workspaces</h2>
+                    <p className="mt-1 max-w-2xl text-sm text-slate-400">Your account subscription powers eligible features in both your Merchant Hub and Artisan Hub. Choose and manage it here.</p>
+                  </div>
+                  {isMerchantStaff ? (
+                    <Card className={`p-5 text-sm text-slate-300 ${DASHBOARD_CARD_CLASS}`}>
+                      Your Tile plan is managed by the merchant account owner. Ask the owner to make plan changes in their Account Settings.
+                    </Card>
+                  ) : (
+                    <BillingCard
+                      tier={entitlements?.tier ?? profile.subscription_tier ?? "free"}
+                      until={entitlements?.active_until ?? profile.subscription_until}
+                      entitlements={entitlements}
+                      entitlementsLoading={entitlementsLoading}
+                      onSelectTab={() => setSupportOpen(true)}
+                      onChange={async () => {
+                        await refreshProfile();
+                        await qc.invalidateQueries({ queryKey: ["tile-entitlements", user?.id] });
+                        await qc.invalidateQueries({ queryKey: ["tile-top-ad-status", user?.id] });
+                      }}
+                    />
+                  )}
+                </section>
                 <Card className={`p-5 sm:p-6 ${DASHBOARD_CARD_CLASS}`}>
                   <div className="mb-5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -715,18 +739,15 @@ function Dashboard() {
                 {entitlements?.ai_sales_assistant === true && <VipAiAssistantSection enabled />}
 
                 {!isMerchantStaff && (
-                  <BillingCard
-                    tier={entitlements?.tier ?? profile.subscription_tier ?? "free"}
-                    until={entitlements?.active_until ?? profile.subscription_until}
-                    entitlements={entitlements}
-                    entitlementsLoading={entitlementsLoading}
-                    onSelectTab={() => setSupportOpen(true)}
-                    onChange={async () => {
-                      await refreshProfile();
-                      await qc.invalidateQueries({ queryKey: ["tile-entitlements", user?.id] });
-                      await qc.invalidateQueries({ queryKey: ["tile-top-ad-status", user?.id] });
-                    }}
-                  />
+                  <Card className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between ${DASHBOARD_CARD_CLASS}`}>
+                    <div>
+                      <p className="font-semibold text-slate-100">One Tile plan covers both workspaces</p>
+                      <p className="mt-1 text-xs text-slate-400">Your account plan applies to eligible Merchant and Artisan features.</p>
+                    </div>
+                    <Button type="button" variant="outline" className="shrink-0 border-white/15 bg-white/[0.03] text-slate-100 hover:bg-white/[0.08]" onClick={() => setActiveDashboardTab("buyer")}>
+                      Manage in Account Settings
+                    </Button>
+                  </Card>
                 )}
 
                 {!isMerchantStaff && profile.is_artisan && <ArtisanProfileCard profile={profile} />}
@@ -740,6 +761,17 @@ function Dashboard() {
                 value="artisan"
                 className="mt-5 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300 motion-reduce:animate-none sm:mt-6"
               >
+                {!isMerchantStaff && (
+                  <Card className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between ${DASHBOARD_CARD_CLASS}`}>
+                    <div>
+                      <p className="font-semibold text-slate-100">Your Tile plan is account-wide</p>
+                      <p className="mt-1 text-xs text-slate-400">The same subscription applies to eligible Artisan and Merchant features.</p>
+                    </div>
+                    <Button type="button" variant="outline" className="shrink-0 border-white/15 bg-white/[0.03] text-slate-100 hover:bg-white/[0.08]" onClick={() => setActiveDashboardTab("buyer")}>
+                      Account Settings
+                    </Button>
+                  </Card>
+                )}
                 {!profile.is_artisan ? (
                   <Card className={`p-6 sm:p-8 ${DASHBOARD_CARD_CLASS}`}>
                     <div className="mx-auto max-w-xl py-5 text-center">
@@ -2042,9 +2074,9 @@ function BillingCard({
             <Crown className="h-5 w-5" />
           </span>
           <div>
-            <h3 className="font-semibold text-white">Plans for your business</h3>
+            <h3 className="font-semibold text-white">Tile Pro plans</h3>
             <p className="mt-1 text-xs text-slate-400">
-              Choose the level of support that fits your next step
+              One account subscription covers eligible Merchant and Artisan features.
             </p>
           </div>
         </div>
@@ -2057,7 +2089,7 @@ function BillingCard({
           </span>
           {until && tier !== "free" && (
             <span className="text-xs text-slate-400">
-              Renews {new Date(until).toLocaleDateString()}
+              Active until {new Date(until).toLocaleDateString()}
             </span>
           )}
         </div>
