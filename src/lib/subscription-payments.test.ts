@@ -1,3 +1,4 @@
+// @ts-expect-error Bun provides this test-only module at runtime; it is not an app dependency.
 import { describe, expect, test } from "bun:test";
 import { hasBankTransactionReference } from "./subscription-payments";
 
