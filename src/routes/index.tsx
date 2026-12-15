@@ -81,6 +81,21 @@ type FeaturedVendorRow = {
   active_listings: number | null;
 };
 
+type ApprovedShopRow = {
+  id: string;
+  full_name: string | null;
+  business_name: string | null;
+  avatar_url: string | null;
+  profile_photo: string | null;
+  shop_slug: string;
+  shop_logo_url: string | null;
+  shop_cover_url: string | null;
+  state: string | null;
+  lga: string | null;
+  bio: string | null;
+  is_verified: boolean | null;
+};
+
 type ArtisanRow = {
   id: string | null;
   full_name: string | null;
@@ -293,7 +308,12 @@ function Index() {
                   : null,
             tier_rank: rank,
             business_name: typeof row.business_name === "string" ? row.business_name : null,
-            full_name: typeof row.full_name === "string" ? row.full_name : null,
+            full_name:
+              typeof row.full_name === "string"
+                ? row.full_name
+                : typeof row.display_name === "string"
+                  ? row.display_name
+                  : null,
             avatar_url:
               typeof row.avatar_url === "string"
                 ? row.avatar_url
@@ -314,10 +334,34 @@ function Index() {
                 ? row.active_listings
                 : typeof row.active_listing_count === "number"
                   ? row.active_listing_count
+                  : typeof row.live_ads === "number"
+                    ? row.live_ads
                   : null,
           },
         ];
       });
+    },
+  });
+
+  const {
+    data: approvedShops = [],
+    error: approvedShopsError,
+  } = useQuery({
+    queryKey: ["approved-home-shops"],
+    enabled: !isFiltering,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data, error } = await fromUntyped("public_profiles")
+        .select(
+          "id,full_name,business_name,avatar_url,profile_photo,shop_slug,shop_logo_url,shop_cover_url,state,lga,bio,is_verified",
+        )
+        .eq("is_merchant", true)
+        .eq("shop_status", "approved")
+        .not("shop_slug", "is", null)
+        .order("created_at", { ascending: false })
+        .limit(12);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as ApprovedShopRow[];
     },
   });
 
@@ -424,7 +468,15 @@ function Index() {
     listingsPage * LISTINGS_PER_PAGE,
   );
 
-  const featuredStore = vendors.length ? vendors[heroRotation % vendors.length] : undefined;
+  const featuredStore = approvedShops.length
+    ? approvedShops[heroRotation % approvedShops.length]
+    : undefined;
+  const featuredStoreLogo = featuredStore
+    ? featuredStore.shop_logo_url || featuredStore.avatar_url || featuredStore.profile_photo
+    : null;
+  const featuredStoreLocation = featuredStore
+    ? [featuredStore.lga, featuredStore.state].filter(Boolean).join(", ")
+    : "";
   const featuredArtisan = featuredArtisans.length
     ? featuredArtisans[heroRotation % featuredArtisans.length]
     : undefined;
@@ -529,15 +581,24 @@ function Index() {
                     </div>
                   </article>
                   <article className="tile-feature-store">
-                    <SignedImage
-                      className="tile-store-photo"
-                      src="https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=800&q=85"
-                      alt="Modern local shop"
-                    />
+                    {featuredStore?.shop_cover_url ? (
+                      <SignedImage
+                        className="tile-store-photo"
+                        path={featuredStore.shop_cover_url}
+                        alt={`${featuredStore.business_name || featuredStore.full_name || "Local shop"} cover`}
+                      />
+                    ) : (
+                      <div className="tile-store-photo grid place-items-center bg-gradient-to-br from-emerald-950 to-emerald-700 text-emerald-200">
+                        <Icons.Store className="h-10 w-10" aria-hidden="true" />
+                      </div>
+                    )}
                     <div className="tile-store-info">
                       <div className="tile-store-mark">
-                        {featuredStore?.avatar_url ? (
-                          <SignedImage path={featuredStore.avatar_url} alt="" />
+                        {featuredStoreLogo ? (
+                          <SignedImage
+                            path={featuredStoreLogo}
+                            alt={`${featuredStore?.business_name || featuredStore?.full_name || "Local shop"} logo`}
+                          />
                         ) : (
                           (featuredStore?.business_name || "Tile").slice(0, 2).toUpperCase()
                         )}
@@ -551,13 +612,31 @@ function Index() {
                             <FeaturedVendorBadge userId={featuredStore.id} compact />
                           )}
                         </strong>
-                        <span>Featured local business</span>
+                        <span>
+                          {approvedShopsError
+                            ? "Shop information is temporarily unavailable"
+                            : featuredStore
+                              ? "Approved Tile shop"
+                              : "No approved shops available yet"}
+                        </span>
                         <small>
-                          {featuredStore?.active_listings != null
-                            ? `${featuredStore.active_listings} live listing${featuredStore.active_listings === 1 ? "" : "s"}`
-                            : "Products and services near you"}
+                          {featuredStoreLocation ||
+                            featuredStore?.bio ||
+                            "Products and services near you"}
                         </small>
-                        <em>{featuredStore ? "Featured on Tile" : "Across Nigeria"}</em>
+                        <em>
+                          {featuredStore?.shop_slug ? (
+                            <Link
+                              to="/shop/$slug"
+                              params={{ slug: featuredStore.shop_slug }}
+                              className="hover:underline"
+                            >
+                              Visit shop
+                            </Link>
+                          ) : (
+                            "Across Nigeria"
+                          )}
+                        </em>
                       </div>
                     </div>
                   </article>
