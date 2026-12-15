@@ -289,7 +289,12 @@ BEGIN
   FROM storage.objects
   WHERE bucket_id = 'payment-proofs' AND name = p_proof_url;
   IF NOT FOUND THEN RAISE EXCEPTION 'Uploaded payment screenshot was not found'; END IF;
-  IF COALESCE(_proof.content_type, '') NOT IN ('image/png', 'image/jpeg', 'image/webp')
+  IF COALESCE(
+       _proof.metadata->>'mimetype',
+       _proof.metadata->>'contentType',
+       _proof.metadata->>'content_type',
+       ''
+     ) NOT IN ('image/png', 'image/jpeg', 'image/webp')
      OR COALESCE((_proof.metadata->>'size')::bigint, 0) > 5242880 THEN
     RAISE EXCEPTION 'Payment screenshot must be PNG, JPG, or WebP and no larger than 5 MB';
   END IF;
