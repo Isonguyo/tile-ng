@@ -65,7 +65,11 @@ export function SubscriptionPaymentsPanel() {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
 
-  const review = async (r: AdminRequest, decision: "approved" | "rejected", note: string | null) => {
+  const review = async (
+    r: AdminRequest,
+    decision: "approved" | "rejected",
+    note: string | null,
+  ) => {
     setBusy(r.id);
     const { error } = await rpcUntyped("admin_review_subscription_payment", {
       _request_id: r.id,
@@ -74,7 +78,9 @@ export function SubscriptionPaymentsPanel() {
     });
     setBusy(null);
     if (error) return showError(error, "The review could not be saved.");
-    toast.success(decision === "approved" ? "Payment approved — plan activated." : "Payment rejected.");
+    toast.success(
+      decision === "approved" ? "Payment approved — plan activated." : "Payment rejected.",
+    );
     setRejecting(null);
     setReason("");
     await Promise.all([
@@ -98,11 +104,19 @@ export function SubscriptionPaymentsPanel() {
     <div className="space-y-4">
       <Card className="flex gap-3 border-amber-500/30 bg-amber-500/5 p-4 text-sm">
         <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />
-        <p>Review submitted payments within 24 hours. Verify the actual credit in the receiving bank account before approving; a screenshot alone is not proof of settlement.</p>
+        <p>
+          Review submitted payments within 24 hours. Verify the actual credit in the receiving bank
+          account before approving; a screenshot alone is not proof of settlement.
+        </p>
       </Card>
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
-          <Button key={f} size="sm" variant={status === f ? "default" : "outline"} onClick={() => setStatus(f)}>
+          <Button
+            key={f}
+            size="sm"
+            variant={status === f ? "default" : "outline"}
+            onClick={() => setStatus(f)}
+          >
             {f === "all" ? "All" : (STATUS_LABEL[f] ?? f)}
           </Button>
         ))}
@@ -110,7 +124,9 @@ export function SubscriptionPaymentsPanel() {
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Loading payments…</p>
       ) : error ? (
-        <p className="text-sm text-destructive">Could not load payments: {(error as Error).message}</p>
+        <p className="text-sm text-destructive">
+          Could not load payments: {(error as Error).message}
+        </p>
       ) : data.length === 0 ? (
         <p className="text-sm text-muted-foreground">No payment requests here.</p>
       ) : (
@@ -120,45 +136,270 @@ export function SubscriptionPaymentsPanel() {
             <Card key={r.id} className="space-y-3 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="font-semibold">{str(r, "full_name", "user_name") || "Unnamed user"} <span className="text-xs text-muted-foreground">{str(r, "email", "user_email")}</span></p>
+                  <p className="font-semibold">
+                    {str(r, "full_name", "user_name") || "Unnamed user"}{" "}
+                    <span className="text-xs text-muted-foreground">
+                      {str(r, "email", "user_email")}
+                    </span>
+                  </p>
                   <p className="text-sm">
-                    <b className="uppercase">{str(r, "tier", "requested_tier")}</b> · {formatNaira(Number(str(r, "amount_ngn", "amount") || 0))} · code <b>{str(r, "payment_code")}</b>
+                    <b className="uppercase">{str(r, "tier", "requested_tier")}</b> ·{" "}
+                    {formatNaira(Number(str(r, "amount_ngn", "amount") || 0))} · code{" "}
+                    <b>{str(r, "payment_code")}</b>
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Transaction ID: {str(r, "bank_transaction_reference") || "—"} · Submitted: {str(r, "submitted_at", "created_at") ? new Date(str(r, "submitted_at", "created_at")).toLocaleString() : "—"}
+                    Transaction ID: {str(r, "bank_transaction_reference") || "—"} · Submitted:{" "}
+                    {str(r, "submitted_at", "created_at")
+                      ? new Date(str(r, "submitted_at", "created_at")).toLocaleString()
+                      : "—"}
                   </p>
                   {(str(r, "sender_name") || str(r, "sender_account")) && (
                     <p className="text-xs text-muted-foreground">
-                      Sender: {str(r, "sender_name") || "Not provided"} · Account: {str(r, "sender_account") || "Not provided"}
+                      Sender: {str(r, "sender_name") || "Not provided"} · Account:{" "}
+                      {str(r, "sender_account") || "Not provided"}
                     </p>
                   )}
-                  {str(r, "admin_note") && <p className="text-xs text-muted-foreground">Admin note: {str(r, "admin_note")}</p>}
+                  {str(r, "admin_note") && (
+                    <p className="text-xs text-muted-foreground">
+                      Admin note: {str(r, "admin_note")}
+                    </p>
+                  )}
                 </div>
-                <span className="rounded-full border border-border px-2 py-1 text-xs">{STATUS_LABEL[r.status] ?? r.status}</span>
+                <span className="rounded-full border border-border px-2 py-1 text-xs">
+                  {STATUS_LABEL[r.status] ?? r.status}
+                </span>
               </div>
               <ProofImage path={str(r, "proof_path")} />
-              {reviewable && (
-                rejecting === r.id ? (
+              {reviewable &&
+                (rejecting === r.id ? (
                   <div className="space-y-2">
-                    <Label htmlFor={`reason-${r.id}`}>Reason for rejection (shown to the user)</Label>
-                    <Textarea id={`reason-${r.id}`} value={reason} onChange={(e) => setReason(e.target.value)} />
+                    <Label htmlFor={`reason-${r.id}`}>
+                      Reason for rejection (shown to the user)
+                    </Label>
+                    <Textarea
+                      id={`reason-${r.id}`}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
                     <div className="flex gap-2">
-                      <Button size="sm" variant="destructive" disabled={!reason.trim() || busy === r.id} onClick={() => review(r, "rejected", reason.trim())}>
-                        {busy === r.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Confirm rejection
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={!reason.trim() || busy === r.id}
+                        onClick={() => review(r, "rejected", reason.trim())}
+                      >
+                        {busy === r.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Confirm
+                        rejection
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setRejecting(null)}>Back</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setRejecting(null)}>
+                        Back
+                      </Button>
                     </div>
                   </div>
                 ) : (
                   <div className="flex gap-2">
-                    <Button size="sm" disabled={busy === r.id} onClick={() => approve(r)}>Approve payment</Button>
-                    <Button size="sm" variant="outline" onClick={() => { setRejecting(r.id); setReason(""); }}>Reject payment</Button>
+                    <Button size="sm" disabled={busy === r.id} onClick={() => approve(r)}>
+                      Approve payment
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setRejecting(r.id);
+                        setReason("");
+                      }}
+                    >
+                      Reject payment
+                    </Button>
                   </div>
-                )
-              )}
+                ))}
             </Card>
           );
         })
+      )}
+    </div>
+  );
+}
+
+type WalletDepositRequest = AdminRequest & {
+  user_id: string;
+  full_name?: string | null;
+  email?: string | null;
+  amount: number;
+  bank_transaction_reference: string;
+  proof_path: string;
+  submitted_at: string;
+  admin_note?: string | null;
+};
+
+export function WalletDepositsPanel() {
+  const [status, setStatus] = useState("pending");
+  const [rejecting, setRejecting] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const { isAdmin } = useAuth();
+  const qc = useQueryClient();
+  const confirm = useConfirmAction();
+  const {
+    data = [],
+    isLoading,
+    error,
+  } = useQuery<WalletDepositRequest[]>({
+    queryKey: ["admin-wallet-deposits", status],
+    enabled: isAdmin,
+    queryFn: async () => {
+      const { data, error } = await rpcUntyped("admin_list_wallet_deposit_requests", {
+        p_status: status === "all" ? "all" : status,
+      });
+      if (error) throw error;
+      return (Array.isArray(data) ? data : []) as WalletDepositRequest[];
+    },
+  });
+
+  const refresh = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["admin-wallet-deposits"] }),
+      qc.invalidateQueries({ queryKey: ["admin-dash"] }),
+      qc.invalidateQueries({ queryKey: ["admin-stats"] }),
+      qc.invalidateQueries({ queryKey: ["admin-users"] }),
+    ]);
+  };
+
+  const approve = async (request: WalletDepositRequest) => {
+    const confirmed = await confirm({
+      title: "Approve this wallet deposit?",
+      description: `Confirm that ${formatNaira(Number(request.amount))} actually arrived in the PalmPay account for transaction ${request.bank_transaction_reference}. A screenshot alone is not proof of settlement.`,
+      confirmLabel: "Verify and credit wallet",
+    });
+    if (!confirmed) return;
+    setBusy(request.id);
+    const { error } = await rpcUntyped("admin_approve_wallet_deposit", {
+      p_deposit_id: request.id,
+    });
+    setBusy(null);
+    if (error) return showError(error, "The wallet deposit could not be approved.");
+    toast.success("Deposit approved and wallet credited.");
+    await refresh();
+  };
+
+  const reject = async (request: WalletDepositRequest) => {
+    if (!reason.trim()) return toast.error("Add a rejection note.");
+    setBusy(request.id);
+    const { error } = await rpcUntyped("admin_reject_wallet_deposit", {
+      p_deposit_id: request.id,
+      p_admin_note: reason.trim(),
+    });
+    setBusy(null);
+    if (error) return showError(error, "The deposit rejection could not be saved.");
+    toast.success("Deposit rejected.");
+    setRejecting(null);
+    setReason("");
+    await refresh();
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card className="flex gap-3 border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+        <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />
+        <p>
+          Verify the actual PalmPay bank credit before approving a wallet deposit. The uploaded
+          screenshot is supporting evidence, not proof of settlement.
+        </p>
+      </Card>
+      <div className="flex flex-wrap gap-2">
+        {(["pending", "approved", "rejected", "all"] as const).map((filter) => (
+          <Button
+            key={filter}
+            size="sm"
+            variant={status === filter ? "default" : "outline"}
+            onClick={() => setStatus(filter)}
+          >
+            {filter === "all" ? "All" : filter[0].toUpperCase() + filter.slice(1)}
+          </Button>
+        ))}
+      </div>
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading wallet deposits…</p>
+      ) : error ? (
+        <p className="text-sm text-destructive">
+          Could not load wallet deposits: {(error as Error).message}
+        </p>
+      ) : data.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No wallet deposits here.</p>
+      ) : (
+        data.map((request) => (
+          <Card key={request.id} className="space-y-3 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="font-semibold">
+                  {request.full_name || "Unnamed user"}{" "}
+                  <span className="text-xs text-muted-foreground">{request.email || ""}</span>
+                </p>
+                <p className="text-sm">
+                  <b>{formatNaira(Number(request.amount))}</b> · Transaction ID:{" "}
+                  <b>{request.bank_transaction_reference}</b>
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Submitted:{" "}
+                  {request.submitted_at ? new Date(request.submitted_at).toLocaleString() : "—"}
+                </p>
+                {request.admin_note && (
+                  <p className="text-xs text-muted-foreground">Admin note: {request.admin_note}</p>
+                )}
+              </div>
+              <span className="rounded-full border border-border px-2 py-1 text-xs capitalize">
+                {request.status}
+              </span>
+            </div>
+            <ProofImage path={request.proof_path} />
+            {request.status === "pending" &&
+              (rejecting === request.id ? (
+                <div className="space-y-2">
+                  <Label htmlFor={`wallet-reason-${request.id}`}>Rejection note</Label>
+                  <Textarea
+                    id={`wallet-reason-${request.id}`}
+                    value={reason}
+                    onChange={(event) => setReason(event.target.value)}
+                  />
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={!reason.trim() || busy === request.id}
+                      onClick={() => void reject(request)}
+                    >
+                      {busy === request.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Confirm rejection
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setRejecting(null)}>
+                      Back
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    disabled={busy === request.id}
+                    onClick={() => void approve(request)}
+                  >
+                    {busy === request.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Approve and credit wallet
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setRejecting(request.id);
+                      setReason("");
+                    }}
+                  >
+                    Reject
+                  </Button>
+                </div>
+              ))}
+          </Card>
+        ))
       )}
     </div>
   );

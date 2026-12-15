@@ -42,6 +42,7 @@ import { Route as MessagesIndexRouteImport } from './routes/messages.index'
 import { Route as MessagesChatIdRouteImport } from './routes/messages.$chatId'
 import { Route as ShopSlugRouteImport } from './routes/shop.$slug'
 import { Route as StaffAcceptRouteImport } from './routes/staff.accept'
+import { Route as TermsBillingRouteImport } from './routes/terms.billing'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -208,6 +209,11 @@ const StaffAcceptRoute = StaffAcceptRouteImport.update({
   path: '/staff/accept',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TermsBillingRoute = TermsBillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
+  getParentRoute: () => TermsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -227,7 +233,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/seller-terms': typeof SellerTermsRoute
   '/signup': typeof SignupRoute
-  '/terms': typeof TermsRoute
+  '/terms': typeof TermsRouteWithChildren
   '/verify-email': typeof VerifyEmailRoute
   '/wait-list': typeof WaitListRoute
   '/admin/directory': typeof AdminDirectoryRoute
@@ -241,6 +247,7 @@ export interface FileRoutesByFullPath {
   '/messages/$chatId': typeof MessagesChatIdRoute
   '/shop/$slug': typeof ShopSlugRoute
   '/staff/accept': typeof StaffAcceptRoute
+  '/terms/billing': typeof TermsBillingRoute
   '/artisans/': typeof ArtisansIndexRoute
   '/messages/': typeof MessagesIndexRoute
 }
@@ -261,7 +268,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/seller-terms': typeof SellerTermsRoute
   '/signup': typeof SignupRoute
-  '/terms': typeof TermsRoute
+  '/terms': typeof TermsRouteWithChildren
   '/verify-email': typeof VerifyEmailRoute
   '/wait-list': typeof WaitListRoute
   '/admin/directory': typeof AdminDirectoryRoute
@@ -275,6 +282,7 @@ export interface FileRoutesByTo {
   '/messages/$chatId': typeof MessagesChatIdRoute
   '/shop/$slug': typeof ShopSlugRoute
   '/staff/accept': typeof StaffAcceptRoute
+  '/terms/billing': typeof TermsBillingRoute
   '/artisans': typeof ArtisansIndexRoute
   '/messages': typeof MessagesIndexRoute
 }
@@ -297,7 +305,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/seller-terms': typeof SellerTermsRoute
   '/signup': typeof SignupRoute
-  '/terms': typeof TermsRoute
+  '/terms': typeof TermsRouteWithChildren
   '/verify-email': typeof VerifyEmailRoute
   '/wait-list': typeof WaitListRoute
   '/admin_/directory': typeof AdminDirectoryRoute
@@ -311,6 +319,7 @@ export interface FileRoutesById {
   '/messages/$chatId': typeof MessagesChatIdRoute
   '/shop/$slug': typeof ShopSlugRoute
   '/staff/accept': typeof StaffAcceptRoute
+  '/terms/billing': typeof TermsBillingRoute
   '/artisans/': typeof ArtisansIndexRoute
   '/messages/': typeof MessagesIndexRoute
 }
@@ -348,6 +357,7 @@ export interface FileRouteTypes {
     | '/messages/$chatId'
     | '/shop/$slug'
     | '/staff/accept'
+    | '/terms/billing'
     | '/artisans/'
     | '/messages/'
   fileRoutesByTo: FileRoutesByTo
@@ -382,6 +392,7 @@ export interface FileRouteTypes {
     | '/messages/$chatId'
     | '/shop/$slug'
     | '/staff/accept'
+    | '/terms/billing'
     | '/artisans'
     | '/messages'
   id:
@@ -417,6 +428,7 @@ export interface FileRouteTypes {
     | '/messages/$chatId'
     | '/shop/$slug'
     | '/staff/accept'
+    | '/terms/billing'
     | '/artisans/'
     | '/messages/'
   fileRoutesById: FileRoutesById
@@ -439,7 +451,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   SellerTermsRoute: typeof SellerTermsRoute
   SignupRoute: typeof SignupRoute
-  TermsRoute: typeof TermsRoute
+  TermsRoute: typeof TermsRouteWithChildren
   VerifyEmailRoute: typeof VerifyEmailRoute
   WaitListRoute: typeof WaitListRoute
   AdminDirectoryRoute: typeof AdminDirectoryRoute
@@ -686,6 +698,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StaffAcceptRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/terms/billing': {
+      id: '/terms/billing'
+      path: '/billing'
+      fullPath: '/terms/billing'
+      preLoaderRoute: typeof TermsBillingRouteImport
+      parentRoute: typeof TermsRoute
+    }
   }
 }
 
@@ -715,6 +734,16 @@ const MessagesRouteWithChildren = MessagesRoute._addFileChildren(
   MessagesRouteChildren,
 )
 
+interface TermsRouteChildren {
+  TermsBillingRoute: typeof TermsBillingRoute
+}
+
+const TermsRouteChildren: TermsRouteChildren = {
+  TermsBillingRoute: TermsBillingRoute,
+}
+
+const TermsRouteWithChildren = TermsRoute._addFileChildren(TermsRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AcceptableUseRoute: AcceptableUseRoute,
@@ -733,7 +762,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   SellerTermsRoute: SellerTermsRoute,
   SignupRoute: SignupRoute,
-  TermsRoute: TermsRoute,
+  TermsRoute: TermsRouteWithChildren,
   VerifyEmailRoute: VerifyEmailRoute,
   WaitListRoute: WaitListRoute,
   AdminDirectoryRoute: AdminDirectoryRoute,

@@ -1,4 +1,3 @@
-﻿import { BankTransferPanel, useMyPaymentRequests, isOpenRequest } from "@/components/billing/bank-transfer-checkout";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -52,6 +51,9 @@ import {
   CheckCircle2,
   LockKeyhole,
   LifeBuoy,
+  Pause,
+  Play,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -86,6 +88,7 @@ import { fromUntyped } from "@/lib/db-untyped";
 import { SignedImage } from "@/components/signed-image";
 import { DialogDescription } from "@/components/ui/dialog";
 import { z } from "zod";
+import { optimizeListingImage } from "@/lib/listing-image";
 
 export const Route = createFileRoute("/dashboard")({
   validateSearch: z.object({ tab: z.enum(["buyer", "merchant", "artisan"]).optional() }),
@@ -106,6 +109,21 @@ const DASHBOARD_CARD_CLASS =
 
 function Dashboard() {
   const { user, profile, loading, refreshProfile } = useAuth();
+  const walletBalanceQuery = useQuery({
+    queryKey: ["wallet-balance", user?.id],
+    enabled: !!user,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("wallet_balance")
+        .eq("id", user!.id)
+        .single();
+      if (error) throw error;
+      return Number(data.wallet_balance ?? 0);
+    },
+  });
+  const walletBalance = walletBalanceQuery.data ?? Number(profile?.wallet_balance ?? 0);
   const search = Route.useSearch();
   const nav = useNavigate();
   const qc = useQueryClient();
@@ -113,6 +131,8 @@ function Dashboard() {
     search.tab === "merchant" || search.tab === "artisan" ? search.tab : "buyer",
   );
   const [supportOpen, setSupportOpen] = useState(false);
+  const [walletDepositOpen, setWalletDepositOpen] = useState(false);
+  const [walletDepositAmount, setWalletDepositAmount] = useState<number | undefined>();
   const {
     data: entitlements,
     isLoading: entitlementsLoading,
@@ -420,8 +440,14 @@ function Dashboard() {
                     <BillingCard
                       tier={entitlements?.tier ?? profile.subscription_tier ?? "free"}
                       until={entitlements?.active_until ?? profile.subscription_until}
+                      walletBalance={walletBalance}
                       entitlements={entitlements}
                       entitlementsLoading={entitlementsLoading}
+                      onFundWallet={(amount) => {
+                        setWalletDepositAmount(amount);
+                        setActiveDashboardTab("merchant");
+                        setWalletDepositOpen(true);
+                      }}
                       onSelectTab={() => setSupportOpen(true)}
                       onChange={async () => {
                         await refreshProfile();
@@ -707,10 +733,12 @@ function Dashboard() {
                     )}
                   </Card>
                   <WalletCard
-                    balance={profile.wallet_balance}
-                    onTopup={() => {
-                      refreshProfile();
-                      qc.invalidateQueries();
+                    balance={walletBalance}
+                    open={walletDepositOpen}
+                    initialAmount={walletDepositAmount}
+                    onOpenChange={(open) => {
+                      setWalletDepositOpen(open);
+                      if (!open) setWalletDepositAmount(undefined);
                     }}
                   />
                 </div>
@@ -966,38 +994,71 @@ function SupportPriorityCard({
   );
 }
 
-function WalletCard({ balance, onTopup }: { balance: number; onTopup: () => void }) {
-  const [open, setOpen] = useState(false);
+function WalletCard({
+  balance,
+  open,
+  initialAmount,
+  onOpenChange,
+}: {
+  balance: number;
+  open: boolean;
+  initialAmount?: number;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { user } = useAuth();
   const [amount, setAmount] = useState("5000");
-  const [loading, setLoading] = useState(false);
-  const [method, setMethod] = useState<"transfer" | "opay" | "card">("transfer");
-  const [confirming, setConfirming] = useState(false);
-  const [expiry, setExpiry] = useState(30 * 60);
+  const [reference, setReference] = useState("");
+  const [proof, setProof] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const proofInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
-    if (!open) {
-      setExpiry(30 * 60);
-      return;
+    if (open && initialAmount != null) {
+      setAmount(String(initialAmount));
+      setSubmitted(false);
     }
-    const t = setInterval(() => setExpiry((e) => Math.max(0, e - 1)), 1000);
-    return () => clearInterval(t);
-  }, [open]);
-  const account = { bank: "Sterling Bank", number: "6982792154", name: "Tile Marketplace Ltd" };
-  const mins = Math.floor(expiry / 60),
-    secs = expiry % 60;
+  }, [initialAmount, open]);
 
   const submit = async () => {
-    setLoading(true);
-    setConfirming(true);
-    const { error } = await supabase.rpc("topup_wallet", {
-      _amount: Number(amount),
-      _reference: `paystack-mock-${Date.now()}`,
+    if (!user) return toast.error("Sign in to submit a wallet deposit.");
+    const depositAmount = Number(amount);
+    if (!Number.isFinite(depositAmount) || depositAmount <= 0) {
+      return toast.error("Enter a valid deposit amount.");
+    }
+    if (!reference.trim()) return toast.error("Enter your bank transaction ID or reference.");
+    if (!proof) return toast.error("Upload your payment screenshot.");
+    if (!["image/png", "image/jpeg", "image/webp"].includes(proof.type)) {
+      return toast.error("Only PNG, JPG or WebP images are accepted.");
+    }
+    if (proof.size > 5 * 1024 * 1024) return toast.error("The screenshot must be 5 MB or smaller.");
+
+    setSubmitting(true);
+    const extension = proof.type === "image/png" ? "png" : proof.type === "image/webp" ? "webp" : "jpg";
+    const path = `${user.id}/${crypto.randomUUID()}.${extension}`;
+    const { error: uploadError } = await supabase.storage
+      .from("payment-proofs")
+      .upload(path, proof, { upsert: false, contentType: proof.type });
+    if (uploadError) {
+      setSubmitting(false);
+      return showError(uploadError, "We couldn't upload your screenshot. Please try again.");
+    }
+
+    const { error } = await rpcUntyped("submit_wallet_deposit", {
+      p_amount: depositAmount,
+      p_reference: reference.trim(),
+      p_proof_url: path,
     });
-    setLoading(false);
-    setConfirming(false);
-    if (error) return showError(error, "We couldn't confirm your top-up. Please try again.");
-    toast.success("Payment confirmed  -  wallet credited");
-    setOpen(false);
-    onTopup();
+    setSubmitting(false);
+    if (error) {
+      const { error: cleanupError } = await supabase.storage.from("payment-proofs").remove([path]);
+      if (cleanupError) showError(cleanupError, "The unused screenshot could not be cleaned up.");
+      return showError(error, "We couldn't submit your deposit for verification.");
+    }
+    setSubmitted(true);
+    setReference("");
+    setProof(null);
+    if (proofInputRef.current) proofInputRef.current.value = "";
   };
 
   return (
@@ -1036,7 +1097,7 @@ function WalletCard({ balance, onTopup }: { balance: number; onTopup: () => void
           Use your balance for subscriptions and listing promotions.
         </p>
       </div>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogTrigger asChild>
           <Button className="mt-auto h-11 w-full rounded-xl bg-[#35d879] font-bold text-[#04120a] hover:bg-[#52e98f] sm:mt-6">
             Add funds
@@ -1044,126 +1105,62 @@ function WalletCard({ balance, onTopup }: { balance: number; onTopup: () => void
           </Button>
         </DialogTrigger>
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto border-[#234633] bg-[#0b1d14] p-0 text-slate-100 shadow-[0_28px_100px_rgba(0,0,0,0.65)]">
-          <div className="grid sm:grid-cols-[190px_minmax(0,1fr)]">
-            <div className="space-y-2 border-b border-white/[0.07] bg-[#07170f] p-4 sm:border-b-0 sm:border-r sm:p-5">
-              <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
-                Choose a method
-              </p>
-              {(
-                [
-                  { id: "transfer", label: "Bank Transfer" },
-                  { id: "opay", label: "Opay" },
-                  { id: "card", label: "Card" },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => setMethod(m.id)}
-                  className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors ${method === m.id ? "border-emerald-300/25 bg-emerald-300/[0.08] text-emerald-100" : "border-transparent text-slate-400 hover:border-white/10 hover:bg-white/[0.04] hover:text-white"}`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            <div className="space-y-5 bg-[#0b1d14] p-5 text-slate-100 sm:p-6">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-                  Add to your wallet
-                </p>
-                <p className="mt-1 text-2xl font-bold tracking-tight text-white">
-                  {formatNaira(Number(amount))}
-                </p>
-                <Input
-                  type="number"
-                  min="100"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="mt-3 border-white/10 bg-[#07170f] text-white placeholder:text-slate-500 focus-visible:ring-emerald-400"
-                />
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {[1000, 5000, 10000, 25000].map((v) => (
-                    <Button
-                      key={v}
-                      size="sm"
-                      variant="outline"
-                      className="rounded-lg border-white/10 bg-white/[0.03] text-xs text-slate-200 hover:bg-white/[0.08] hover:text-white"
-                      onClick={() => setAmount(String(v))}
-                    >
-                      {formatNaira(v)}
-                    </Button>
-                  ))}
-                </div>
+          <div className="space-y-5 p-5 text-slate-100 sm:p-6">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Fund your Tile Wallet</p>
+              <p className="mt-1 text-2xl font-bold tracking-tight text-white">{formatNaira(Number(amount))}</p>
+              <Input
+                type="number"
+                min="1"
+                step="1"
+                value={amount}
+                onChange={(event) => setAmount(event.target.value)}
+                className="mt-3 border-white/10 bg-[#07170f] text-white focus-visible:ring-emerald-400"
+                aria-label="Deposit amount in NGN"
+              />
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[1000, 5000, 10000, 25000].map((value) => (
+                  <Button key={value} type="button" size="sm" variant="outline" onClick={() => setAmount(String(value))}>
+                    {formatNaira(value)}
+                  </Button>
+                ))}
               </div>
-              {method === "transfer" && (
-                <>
-                  <p className="text-sm leading-6 text-slate-400">
-                    Transfer <b className="text-slate-100">{formatNaira(Number(amount))}</b> from
-                    your bank to <b className="text-slate-100">{account.name}</b>.
-                  </p>
-                  <div className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#07170f] p-4">
-                    <Row label="Bank Name" value={account.bank} />
-                    <Row label="Account Number" value={account.number} copyable />
-                    <Row label="Amount" value={`${formatNaira(Number(amount))}`} copyable />
-                  </div>
-                  <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.06] p-3 text-xs leading-5 text-amber-100/85">
-                    Ensure you send the amount indicated only once.
-                    <br />
-                    This account will expire in{" "}
-                    <b>
-                      {mins} minutes {secs.toString().padStart(2, "0")} seconds
-                    </b>
-                    . Do not save for future use.
-                  </div>
-                  <Button
-                    onClick={submit}
-                    disabled={loading || expiry === 0}
-                    className="h-11 w-full rounded-xl bg-[#35d879] font-bold text-[#04120a] hover:bg-[#52e98f] disabled:bg-white/10 disabled:text-slate-500"
-                  >
-                    {confirming ? "Verifying transfer..." : "I've sent the transfer  -  confirm"}
-                  </Button>
-                </>
-              )}
-              {method === "opay" && (
-                <div className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#07170f] p-5 text-center sm:p-8">
-                  <p className="text-sm leading-6 text-slate-400">
-                    Continue with Opay, then return here to confirm your wallet top up.
-                  </p>
-                  <Button
-                    onClick={submit}
-                    disabled={loading}
-                    className="h-11 w-full rounded-xl bg-[#35d879] font-bold text-[#04120a] hover:bg-[#52e98f]"
-                  >
-                    Simulate Opay payment
-                  </Button>
-                </div>
-              )}
-              {method === "card" && (
-                <div className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#07170f] p-4">
-                  <p className="text-sm font-semibold text-white">Pay by card</p>
-                  <Input
-                    placeholder="Card number"
-                    className="border-white/10 bg-[#0b1d14] text-white placeholder:text-slate-500"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      placeholder="MM / YY"
-                      className="border-white/10 bg-[#0b1d14] text-white placeholder:text-slate-500"
-                    />
-                    <Input
-                      placeholder="CVV"
-                      className="border-white/10 bg-[#0b1d14] text-white placeholder:text-slate-500"
-                    />
-                  </div>
-                  <Button
-                    onClick={submit}
-                    disabled={loading}
-                    className="h-11 w-full rounded-xl bg-[#35d879] font-bold text-[#04120a] hover:bg-[#52e98f]"
-                  >
-                    Pay {formatNaira(Number(amount))}
-                  </Button>
-                </div>
-              )}
             </div>
+            <p className="text-sm leading-6 text-slate-400">
+              Transfer the exact amount to the verified PalmPay account below. Your wallet is not credited until an admin confirms receipt.
+            </p>
+            <div className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#07170f] p-4">
+              <Row label="Bank" value="PalmPay" />
+              <Row label="Account name" value="FAITH ALI EMMANUEL" />
+              <Row label="Account number" value="8937914415" copyable />
+              <Row label="Amount" value={formatNaira(Number(amount))} copyable />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="wallet-bank-reference">Bank transaction ID / reference *</Label>
+              <Input
+                id="wallet-bank-reference"
+                value={reference}
+                maxLength={100}
+                required
+                onChange={(event) => setReference(event.target.value)}
+              />
+              <Label htmlFor="wallet-payment-proof">Payment screenshot (PNG/JPEG/WEBP, max 5MB) *</Label>
+              <Input
+                id="wallet-payment-proof"
+                ref={proofInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => setProof(event.target.files?.[0] ?? null)}
+              />
+            </div>
+            {submitted && (
+              <p role="status" className="rounded-xl border border-emerald-300/20 bg-emerald-300/[0.06] p-3 text-sm text-emerald-100">
+                Deposit submitted for verification. Your wallet will be credited within a maximum of 24 hours once confirmed by admin.
+              </p>
+            )}
+            <Button onClick={submit} disabled={submitting} className="h-11 w-full rounded-xl bg-[#35d879] font-bold text-[#04120a] hover:bg-[#52e98f]">
+              {submitting ? "Submitting deposit…" : submitted ? "Submit another deposit" : "Submit deposit for verification"}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -1935,22 +1932,26 @@ const PLANS: { tier: "lite" | "pro" | "vip"; price: number; perks: string[] }[] 
 function BillingCard({
   tier,
   until,
+  walletBalance,
   entitlements,
   entitlementsLoading,
+  onFundWallet,
   onSelectTab,
   onChange,
 }: {
   tier: string;
   until?: string | null;
+  walletBalance: number;
   entitlements: TileEntitlements | null | undefined;
   entitlementsLoading: boolean;
+  onFundWallet: (shortfall: number) => void;
   onSelectTab: () => void;
   onChange: () => void | Promise<void>;
 }) {
   const [selected, setSelected] = useState<"lite" | "pro" | "vip" | null>(null);
+  const [purchaseBusy, setPurchaseBusy] = useState(false);
   const qc = useQueryClient();
-  const myRequests = useMyPaymentRequests();
-  const hasOpenRequest = (myRequests.data ?? []).some(isOpenRequest);
+  const confirm = useConfirmAction();
   const paidActive = tier !== "free" && (!until || new Date(until) > new Date());
   const { data: storedPlans = [] } = useQuery({
     queryKey: ["subscription-plans"],
@@ -1978,7 +1979,27 @@ function BillingCard({
     await Promise.all([
       Promise.resolve(onChange()),
       qc.invalidateQueries({ queryKey: ["tile-entitlements"] }),
+      qc.invalidateQueries({ queryKey: ["wallet-balance"] }),
+      qc.invalidateQueries({ queryKey: ["wallet-transactions"] }),
     ]);
+  };
+  const selectedPlan = displayPlans.find((plan) => plan.tier === selected);
+  const selectedPrice = selectedPlan?.price ?? null;
+  const shortfall = selectedPrice == null ? 0 : Math.max(0, selectedPrice - walletBalance);
+  const purchaseWithWallet = async () => {
+    if (!selected || selectedPrice == null || walletBalance < selectedPrice) return;
+    const confirmed = await confirm({
+      title: `Pay ${formatNaira(selectedPrice)} from your Tile Wallet?`,
+      description: `Your wallet balance will be charged immediately and your ${selected.toUpperCase()} plan will be active for 30 days.`,
+      confirmLabel: "Pay from Wallet",
+    });
+    if (!confirmed) return;
+    setPurchaseBusy(true);
+    const { error } = await rpcUntyped("purchase_plan_with_wallet", { p_tier: selected });
+    setPurchaseBusy(false);
+    if (error) return showError(error, "We couldn't purchase this plan from your wallet.");
+    toast.success(`${selected.toUpperCase()} plan activated for 30 days.`);
+    await onPaymentSubmitted();
   };
   const currentCapabilities = [
     {
@@ -2129,7 +2150,7 @@ function BillingCard({
             </ul>
             <Button
               size="sm"
-              disabled={hasOpenRequest || (paidActive && tier !== p.tier) || p.price == null}
+              disabled={(paidActive && tier !== p.tier) || p.price == null}
               onClick={() => setSelected(p.tier)}
               className={`mt-5 h-10 w-full rounded-xl font-semibold ${tier === p.tier ? "border border-emerald-300/20 bg-emerald-300/[0.08] text-emerald-100 hover:bg-emerald-300/[0.08]" : "bg-[#35d879] text-[#04120a] hover:bg-[#52e98f]"}`}
             >
@@ -2142,15 +2163,35 @@ function BillingCard({
           </div>
         ))}
       </div>
-      {paidActive && !hasOpenRequest && (
+      {selected && selectedPrice != null && (
+        <div className="mt-4 space-y-3 rounded-xl border border-emerald-300/15 bg-emerald-300/[0.04] p-4">
+          {walletBalance >= selectedPrice ? (
+            <>
+              <p className="text-sm text-slate-200">
+                Wallet balance: <b>{formatNaira(walletBalance)}</b> · Plan price: <b>{formatNaira(selectedPrice)}</b>
+              </p>
+              <Button onClick={purchaseWithWallet} disabled={purchaseBusy} className="w-full bg-[#35d879] font-semibold text-[#04120a] hover:bg-[#52e98f] sm:w-auto">
+                {purchaseBusy ? "Processing payment…" : "Pay from Wallet"}
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-slate-200">
+                Wallet balance: <b>{formatNaira(walletBalance)}</b> · Required: <b>{formatNaira(selectedPrice)}</b>
+              </p>
+              <p className="text-sm text-amber-200">Wallet shortfall: <b>{formatNaira(shortfall)}</b></p>
+              <Button onClick={() => onFundWallet(shortfall)} className="bg-[#35d879] font-semibold text-[#04120a] hover:bg-[#52e98f]">
+                Fund Wallet via PalmPay
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {paidActive && (
         <p className="mt-3 text-xs text-slate-400">
           Your {tier.toUpperCase()} plan is active until {until ? new Date(until).toLocaleDateString() : "you or an admin change it"}. You can switch to a different paid plan after it ends.
         </p>
       )}
-      {hasOpenRequest && (
-        <p className="mt-3 text-xs text-amber-300">Plan changes are paused while a payment is in progress.</p>
-      )}
-      <BankTransferPanel selectedTier={selected} onDone={onPaymentSubmitted} />
       <div className="mt-5 rounded-2xl border border-white/[0.08] bg-[#07170f]/65 p-4 sm:p-5">
         <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -2195,7 +2236,7 @@ function BillingCard({
       </div>
       <p className="mt-5 flex items-center gap-2 text-xs text-slate-500">
         <Wallet className="h-3.5 w-3.5 text-emerald-300/70" />
-        Plans are paid by bank transfer and activate after an admin confirms your payment.
+        Plans are paid from verified Tile Wallet funds and activate immediately after purchase.
       </p>
     </Card>
   );
@@ -2212,6 +2253,11 @@ function ListingRow({
     title: string;
     type: string;
     status: string;
+    category?: string;
+    condition?: string | null;
+    brand?: string | null;
+    location?: string;
+    images?: string[];
     is_promoted?: boolean;
     expires_at?: string | null;
     promotion_expires_at?: string | null;
@@ -2235,14 +2281,58 @@ function ListingRow({
   const [editOpen, setEditOpen] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const [promotionExpiry, setPromotionExpiry] = useState(l.promotion_expires_at ?? null);
-  const [editForm, setEditForm] = useState<{ title: string; description: string; price: string }>({
+  const [editForm, setEditForm] = useState<{
+    title: string;
+    description: string;
+    price: string;
+    category: string;
+    condition: "new" | "used_like_new" | "used_good" | "used_fair" | "";
+    brand: string;
+    stateId: string;
+    lgaId: string;
+    images: string[];
+  }>({
     title: l.title,
     description: "",
     price: "",
+    category: l.category ?? "",
+    condition: "",
+    brand: l.brand ?? "",
+    stateId: "",
+    lgaId: "",
+    images: l.images ?? [],
   });
+  const [newImages, setNewImages] = useState<File[]>([]);
+  const [newImagePreviews, setNewImagePreviews] = useState<string[]>([]);
+  const originalImagesRef = useRef<string[]>([]);
+  const statesQuery = useQuery({
+    queryKey: ["post-states"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("states").select("id, name").order("name");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const states = statesQuery.data ?? [];
+  const lgasQuery = useQuery({
+    queryKey: ["post-lgas", editForm.stateId],
+    enabled: !!editForm.stateId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("lgas")
+        .select("id, name")
+        .eq("state_id", editForm.stateId)
+        .order("name");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const lgas = lgasQuery.data ?? [];
   const hasActiveTopAd = promotionExpiry
     ? new Date(promotionExpiry).getTime() > Date.now()
     : l.is_promoted === true;
+
+  useEffect(() => () => newImagePreviews.forEach((url) => URL.revokeObjectURL(url)), [newImagePreviews]);
 
   useEffect(() => {
     setPromotionExpiry(l.promotion_expires_at ?? null);
@@ -2293,35 +2383,154 @@ function ListingRow({
   };
 
   const openEdit = async () => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("listings")
-      .select("title,description,price")
+      .select("title,description,price,category,condition,brand,location,images")
       .eq("id", l.id)
       .eq("user_id", ownerId)
       .maybeSingle();
-    if (data)
-      setEditForm({
-        title: data.title,
-        description: data.description,
-        price: data.price?.toString() ?? "",
-      });
+    if (error) return showError(error, "We couldn't load this listing for editing.");
+    if (!data) return toast.error("This listing could not be found.");
+
+    let stateList = states;
+    if (!stateList.length) {
+      const result = await statesQuery.refetch();
+      if (result.error) return showError(result.error, "We couldn't load the state list.");
+      stateList = result.data ?? [];
+    }
+    const locationParts = (data.location ?? "").split(",").map((part) => part.trim());
+    const stateName = locationParts[locationParts.length - 1] ?? "";
+    const matchedState = stateList.find((state) => state.name.toLowerCase() === stateName.toLowerCase());
+    let matchedLgaId = "";
+    if (matchedState && locationParts.length > 1) {
+      const { data: locationLgas, error: lgaError } = await supabase
+        .from("lgas")
+        .select("id, name")
+        .eq("state_id", matchedState.id);
+      if (lgaError) return showError(lgaError, "We couldn't load local government areas.");
+      const locationLga = locationParts[0]?.toLowerCase();
+      matchedLgaId = locationLgas?.find((item) => item.name.toLowerCase() === locationLga)?.id ?? "";
+    }
+    setNewImages([]);
+    setNewImagePreviews([]);
+    originalImagesRef.current = data.images ?? [];
+    setEditForm({
+      title: data.title,
+      description: data.description,
+      price: data.price?.toString() ?? "",
+      category: data.category,
+      condition: data.condition ?? "",
+      brand: data.brand ?? "",
+      stateId: matchedState?.id ?? "",
+      lgaId: matchedLgaId,
+      images: data.images ?? [],
+    });
     setEditOpen(true);
   };
 
+  const cleanupUploadedImages = async (paths: string[]) => {
+    if (!paths.length) return;
+    const { error } = await supabase.storage.from("listings").remove(paths);
+    if (error) showError(error, "Temporary listing images could not be cleaned up.");
+  };
+
   const saveEdit = async () => {
-    const { error } = await supabase
-      .from("listings")
-      .update({
-        title: editForm.title,
-        description: editForm.description,
-        price: editForm.price ? Number(editForm.price) : null,
-        status: "pending",
-      })
-      .eq("id", l.id);
-    if (error) return showError(error, "We couldn't save your listing changes. Please try again.");
+    const selectedState = states.find((state) => state.id === editForm.stateId);
+    const selectedLga = lgas.find((lga) => lga.id === editForm.lgaId);
+    if (!selectedState || !selectedLga) return toast.error("Select a state and local government area.");
+    if (!editForm.category) return toast.error("Select a listing category.");
+    if (editForm.images.length + newImages.length > 8) return toast.error("A listing can have up to 8 images.");
+
+    const uploadedPaths: string[] = [];
+    for (const file of newImages) {
+      try {
+        const optimized = await optimizeListingImage(file);
+        const extension = optimized.name.split(".").pop() || "jpg";
+        const path = `${ownerId}/${crypto.randomUUID()}.${extension}`;
+        const { error: uploadError } = await supabase.storage
+          .from("listings")
+          .upload(path, optimized, { upsert: false, contentType: optimized.type });
+        if (uploadError) throw uploadError;
+        uploadedPaths.push(path);
+      } catch (error) {
+        await cleanupUploadedImages(uploadedPaths);
+        return showError(error, "We couldn't upload the listing images. Please try again.");
+      }
+    }
+
+    const { data: updated, error } = await rpcUntyped("owner_update_listing", {
+      p_listing_id: l.id,
+      p_title: editForm.title.trim(),
+      p_description: editForm.description.trim(),
+      p_price: editForm.price ? Number(editForm.price) : null,
+      p_category: editForm.category,
+      p_condition: editForm.condition || null,
+      p_brand: editForm.brand.trim() || null,
+      p_location: `${selectedLga.name}, ${selectedState.name}`,
+      p_images: [...editForm.images, ...uploadedPaths],
+    });
+    if (error || !updated) {
+      await cleanupUploadedImages(uploadedPaths);
+      return showError(error ?? new Error("Listing update was not confirmed."), "We couldn't save your listing changes. Please try again.");
+    }
+    const removedPaths = originalImagesRef.current.filter((path) => !editForm.images.includes(path));
+    if (removedPaths.length) {
+      const { error: cleanupError } = await supabase.storage.from("listings").remove(removedPaths);
+      if (cleanupError) showError(cleanupError, "Your listing was updated, but removed image files could not be cleaned up.");
+    }
+    originalImagesRef.current = [...editForm.images, ...uploadedPaths];
     toast.success("Ad updated  -  pending re-review");
     setEditOpen(false);
-    onChange();
+    await refreshListingViews();
+  };
+
+  const refreshListingViews = async () => {
+    await Promise.all([
+      Promise.resolve(onChange()),
+      qc.invalidateQueries({ queryKey: ["listings"] }),
+      qc.invalidateQueries({ queryKey: ["public-marketplace-catalog"] }),
+      qc.invalidateQueries({ queryKey: ["shop-listings"] }),
+    ]);
+  };
+
+  const deactivate = async () => {
+    const confirmed = await confirm({
+      title: "Take down this listing?",
+      description: "The listing will be paused and hidden from public search. You can reactivate it later for admin review.",
+      confirmLabel: "Take down listing",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    const { error } = await rpcUntyped("owner_pause_listing", { p_listing_id: l.id });
+    if (error) return showError(error, "We couldn't deactivate this listing.");
+    toast.success("Listing taken down.");
+    await refreshListingViews();
+  };
+
+  const reactivate = async () => {
+    const confirmed = await confirm({
+      title: "Submit this listing for review?",
+      description: "The paused listing will return to pending and stay hidden until an admin approves it.",
+      confirmLabel: "Submit for review",
+    });
+    if (!confirmed) return;
+    const { error } = await rpcUntyped("owner_reactivate_listing", { p_listing_id: l.id });
+    if (error) return showError(error, "We couldn't submit this listing for re-review.");
+    toast.success("Listing submitted for re-review.");
+    await refreshListingViews();
+  };
+
+  const addImages = (files: FileList | null) => {
+    if (!files?.length) return;
+    const additions = Array.from(files);
+    if (additions.some((file) => !["image/png", "image/jpeg", "image/webp", "image/avif"].includes(file.type))) {
+      return toast.error("Choose PNG, JPG, WebP or AVIF images.");
+    }
+    if (editForm.images.length + newImages.length + additions.length > 8) {
+      return toast.error("A listing can have up to 8 images.");
+    }
+    setNewImages((current) => [...current, ...additions]);
+    setNewImagePreviews((current) => [...current, ...additions.map((file) => URL.createObjectURL(file))]);
   };
 
   const promote = async () => {
@@ -2479,6 +2688,25 @@ function ListingRow({
           >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
+          {l.status === "paused" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`Reactivate ${l.title}`}
+              onClick={reactivate}
+            >
+              <Play className="mr-1 h-3.5 w-3.5" /> Reactivate
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`Take down ${l.title}`}
+              onClick={deactivate}
+            >
+              <Pause className="mr-1 h-3.5 w-3.5" /> Take down
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -2503,8 +2731,8 @@ function ListingRow({
                 Listing Performance
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                {stats.views} view{stats.views === 1 ? "" : "s"}  |  {stats.clicks} click
-                {stats.clicks === 1 ? "" : "s"}  |  {stats.chats} chat{stats.chats === 1 ? "" : "s"}
+                {stats.views} view{stats.views === 1 ? "" : "s"} | {stats.clicks} click
+                {stats.clicks === 1 ? "" : "s"} | {stats.chats} chat{stats.chats === 1 ? "" : "s"}
               </p>
             </div>
 
@@ -2605,7 +2833,7 @@ function ListingRow({
       )}
       {l.status === "expired" && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-3 text-xs text-slate-300">
-          <AlertTriangle className="h-3 w-3" /> Expired  -  hidden from buyers and deleted 30 days
+          <AlertTriangle className="h-3 w-3" /> Expired - hidden from buyers and deleted 30 days
           after expiry. Republished ads get standard (free) visibility.
           <Button
             size="sm"
@@ -2622,38 +2850,205 @@ function ListingRow({
         <p className="mt-2 text-xs text-slate-500">{daysLeft} days left</p>
       )}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit ad</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div>
-              <Label>Title</Label>
+              <Label htmlFor={`listing-title-${l.id}`}>Title</Label>
               <Input
+                id={`listing-title-${l.id}`}
                 value={editForm.title}
                 onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
               />
             </div>
             <div>
-              <Label>Description</Label>
+              <Label htmlFor={`listing-description-${l.id}`}>Description</Label>
               <Textarea
+                id={`listing-description-${l.id}`}
                 rows={5}
                 value={editForm.description}
                 onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
               />
             </div>
-            <div>
-              <Label>Price (NGN )</Label>
-              <Input
-                type="number"
-                value={editForm.price}
-                onChange={(e) => setEditForm({ ...editForm, price: e.target.value })}
-              />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>Price (NGN)</Label>
+                <Input
+                  type="number"
+                  value={editForm.price}
+                  onChange={(e) => setEditForm({ ...editForm, price: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Brand</Label>
+                <Input
+                  value={editForm.brand}
+                  onChange={(e) => setEditForm({ ...editForm, brand: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>Category</Label>
+                <Select
+                  value={editForm.category}
+                  onValueChange={(category) => setEditForm({ ...editForm, category })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CATEGORIES.filter((category) => category.type === l.type).map((category) => (
+                      <SelectItem key={category.slug} value={category.slug}>
+                        {category.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>Condition</Label>
+                <Select
+                  value={editForm.condition || "none"}
+                  onValueChange={(condition) =>
+                    setEditForm({
+                      ...editForm,
+                      condition:
+                        condition === "none" ? "" : (condition as typeof editForm.condition),
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose condition" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Not specified</SelectItem>
+                    <SelectItem value="new">Brand new</SelectItem>
+                    <SelectItem value="used_like_new">Used - Like new</SelectItem>
+                    <SelectItem value="used_good">Used - Good</SelectItem>
+                    <SelectItem value="used_fair">Used - Fair</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>State</Label>
+                <Select
+                  value={editForm.stateId}
+                  onValueChange={(stateId) => setEditForm({ ...editForm, stateId, lgaId: "" })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose state" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {states.map((state) => (
+                      <SelectItem key={state.id} value={state.id}>
+                        {state.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>Local government area</Label>
+                <Select
+                  value={editForm.lgaId}
+                  onValueChange={(lgaId) => setEditForm({ ...editForm, lgaId })}
+                  disabled={!editForm.stateId}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose LGA" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lgas.map((lga) => (
+                      <SelectItem key={lga.id} value={lga.id}>
+                        {lga.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Listing images (up to 8)</Label>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {editForm.images.map((image, index) => (
+                  <div key={image} className="relative overflow-hidden rounded-lg border">
+                    <SignedImage
+                      path={image}
+                      alt={`Listing image ${index + 1}`}
+                      className="h-24 w-full object-cover"
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="destructive"
+                      aria-label={`Remove image ${index + 1}`}
+                      className="absolute right-1 top-1 h-7 w-7"
+                      onClick={() =>
+                        setEditForm({
+                          ...editForm,
+                          images: editForm.images.filter((_, imageIndex) => imageIndex !== index),
+                        })
+                      }
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
+                {newImagePreviews.map((preview, index) => (
+                  <div key={preview} className="relative overflow-hidden rounded-lg border">
+                    <img
+                      src={preview}
+                      alt={`New listing image ${index + 1}`}
+                      className="h-24 w-full object-cover"
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="destructive"
+                      aria-label={`Remove new image ${index + 1}`}
+                      className="absolute right-1 top-1 h-7 w-7"
+                      onClick={() => {
+                        setNewImages((current) =>
+                          current.filter((_, imageIndex) => imageIndex !== index),
+                        );
+                        setNewImagePreviews((current) =>
+                          current.filter((_, imageIndex) => imageIndex !== index),
+                        );
+                      }}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <Label
+                htmlFor={`listing-images-${l.id}`}
+                className="inline-flex cursor-pointer items-center rounded-md border px-3 py-2 text-sm hover:bg-muted"
+              >
+                Add images
+                <Input
+                  id={`listing-images-${l.id}`}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/avif"
+                  multiple
+                  className="sr-only"
+                  onChange={(event) => {
+                    addImages(event.target.files);
+                    event.currentTarget.value = "";
+                  }}
+                  disabled={editForm.images.length + newImages.length >= 8}
+                />
+              </Label>
             </div>
             <p className="text-xs text-muted-foreground">Edits send the ad back to admin review.</p>
           </div>
           <DialogFooter>
-            <Button onClick={saveEdit} className="bg-accent text-accent-foreground">
+            <Button onClick={() => void saveEdit()} className="bg-accent text-accent-foreground">
               Save changes
             </Button>
           </DialogFooter>

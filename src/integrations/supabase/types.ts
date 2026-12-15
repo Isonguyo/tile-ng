@@ -2033,10 +2033,6 @@ export type Database = {
           subscription_tier: Database["public"]["Enums"]["sub_tier"];
         }[];
       };
-      topup_wallet: {
-        Args: { _amount: number; _reference: string };
-        Returns: number;
-      };
       track_artisan_event: {
         Args: { p_artisan_id: string; p_event_type: string; p_session_id?: string | null };
         Returns: undefined;
@@ -2069,7 +2065,7 @@ export type Database = {
       app_role: "admin" | "user" | "moderator" | "support";
       item_condition: "new" | "used_like_new" | "used_good" | "used_fair";
       kyc_status: "none" | "pending" | "verified" | "rejected";
-      listing_status: "pending" | "approved" | "rejected" | "flagged" | "expired";
+      listing_status: "pending" | "approved" | "rejected" | "flagged" | "expired" | "paused";
       listing_type: "goods" | "service";
       service_mode: "remote" | "in_person" | "both";
       sub_tier: "free" | "lite" | "pro" | "vip";
@@ -2197,7 +2193,7 @@ export const Constants = {
       app_role: ["admin", "user", "moderator", "support"],
       item_condition: ["new", "used_like_new", "used_good", "used_fair"],
       kyc_status: ["none", "pending", "verified", "rejected"],
-      listing_status: ["pending", "approved", "rejected", "flagged", "expired"],
+      listing_status: ["pending", "approved", "rejected", "flagged", "expired", "paused"],
       listing_type: ["goods", "service"],
       service_mode: ["remote", "in_person", "both"],
       sub_tier: ["free", "lite", "pro", "vip"],

@@ -99,6 +99,7 @@ import {
 } from "recharts";
 import {
   SubscriptionPaymentsPanel,
+  WalletDepositsPanel,
   ManualPaymentSettingsCard,
 } from "@/components/admin/subscription-payments-panel";
 import { UserOnboardingPanel } from "@/components/admin/user-onboarding-panel";
@@ -201,6 +202,17 @@ function Admin() {
     queryFn: async () => {
       const { data, error } = await rpcUntyped("admin_list_subscription_payment_requests", {
         _status: "pending",
+      });
+      if (error) throw error;
+      return Array.isArray(data) ? data : [];
+    },
+  });
+  const { data: pendingWalletDeposits = [] } = useQuery({
+    queryKey: ["admin-wallet-deposits", "pending"],
+    enabled: isAdmin,
+    queryFn: async () => {
+      const { data, error } = await rpcUntyped("admin_list_wallet_deposit_requests", {
+        p_status: "pending",
       });
       if (error) throw error;
       return Array.isArray(data) ? data : [];
@@ -969,7 +981,7 @@ function Admin() {
                 value="payments"
                 className="rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
               >
-                Subscription Payments{pendingPayments.length > 0 ? ` (${pendingPayments.length})` : ""}
+                Payments{pendingPayments.length + pendingWalletDeposits.length > 0 ? ` (${pendingPayments.length + pendingWalletDeposits.length})` : ""}
               </TabsTrigger>
               <TabsTrigger
                 id="tab-moderation"
@@ -2068,6 +2080,7 @@ function Admin() {
           {/*  PLATFORM SETTINGS  */}
           <TabsContent value="payments" className="space-y-4 mt-0">
             <SubscriptionPaymentsPanel />
+            <WalletDepositsPanel />
           </TabsContent>
 
           <TabsContent value="settings" className="space-y-4 mt-0">

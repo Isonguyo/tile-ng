@@ -466,22 +466,25 @@ export const LEGAL_DOCS: LegalDoc[] = [
   "title": "Subscription & Billing Terms",
   "blocks": [
    {
-    "h": "1. Separate product families"
+    "h": "1. Account-wide plans"
    },
    {
-    "p": "Tile supports dual-role accounts. One account may have a Merchant subscription, an Artisan subscription, or both. A Merchant plan does not automatically purchase an Artisan plan and vice versa unless a bundle explicitly says so."
+    "p": "Tile subscriptions are account-wide. One plan applies to eligible Merchant and Artisan features for the same account."
    },
    {
     "h": "2. Plan disclosure"
    },
    {
-    "p": "Before payment, Tile will display the plan, price, billing interval, material benefits and conditions."
+    "p": "Before payment, Tile will display the plan, price, billing interval, material benefits and conditions. All plans and visibility features, including paid promotions, are purchased using available Tile Wallet funds."
    },
    {
-    "h": "3. Payments"
+    "h": "3. Wallet funding and plan activation"
    },
    {
-    "p": "Payments may be processed by third-party providers. Tile may retain transaction/reference information needed to reconcile payments and manage subscriptions."
+    "p": "Users fund the Tile Wallet by manually transferring the intended amount to Tile's PalmPay account and submitting the bank transaction reference and payment screenshot. Deposits remain pending until Tile administration verifies the transfer, within a maximum of 24 hours. A submitted screenshot alone does not confirm settlement."
+   },
+   {
+    "p": "Subscription fees are deducted from the Tile Wallet balance immediately when a plan is activated. Each paid plan lasts 30 days unless the checkout shows otherwise. A plan cannot be activated if the wallet does not contain its full price."
    },
    {
     "h": "4. Renewal and cancellation"
